@@ -17,8 +17,8 @@
 
 | 素材 | 用在哪里 | 作者 / 来源 | 链接 | 授权 | 修改说明 |
 |---|---|---|---|---|---|
-| 行星、太阳、土星环贴图 | 太阳系 | 本项目代码程序化生成（ProceduralTextures.cs） | — | 自有 | 无第三方素材 |
-| Noto Sans SC 字体 | 所有中文文字 | Google / Adobe（思源黑体） | https://fonts.google.com/noto/specimen/Noto+Sans+SC | SIL Open Font License 1.1 | 未修改 |
+| 行星、太阳、土星环、轨道线、名牌、知识卡片贴图 | 太阳系 | 本项目代码程序化生成（Textures.kt） | — | 自有 | 无第三方素材 |
+| 中文字体 | 所有文字 | Quest 系统自带字体（不打包进应用） | — | 系统字体 | — |
 
 <!-- 示例：
 | 木星贴图 | 太阳系 / 木星 | 作者名 / 网站名 | https://... | CC BY 4.0 | 缩小到 2048×1024 |
@@ -34,5 +34,6 @@
 
 | 名称 | 授权 |
 |---|---|
-| Meta XR All-in-One SDK | Meta 的 SDK 许可协议（详见 Package Manager 中各包的 License 说明） |
-| Unity | Unity 服务条款（Personal） |
+| Meta Spatial SDK 0.15.0（Maven Central：com.meta.spatial） | Meta Platforms Technologies SDK License Agreement |
+| Kotlin、kotlinx.coroutines | Apache License 2.0 |
+| Android Gradle Plugin / Android SDK | Android Software Development Kit License |

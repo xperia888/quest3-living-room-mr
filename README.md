@@ -4,34 +4,50 @@
 
 - **太阳系模式**：缩小的太阳系铺在客厅地板上，行星绕太阳公转；用手"捡起"行星放大看，显示中英文名称和儿童小知识。
 - **恐龙博物馆模式**（MVP 之后）：真实大小的恐龙从沙发或墙后面走出来，可以和恐龙比身高。
-- **技术栈**：Unity 6.3 LTS + Meta XR All-in-One SDK（OpenXR、透视、MR Utility Kit 场景理解、Interaction SDK 手势交互），只用手势，不需要手柄。
+- **技术栈**：Android Studio + Kotlin + [Meta Spatial SDK](https://developers.meta.com/horizon/develop/spatial-sdk) 0.15（透视、MR Utility Kit 场景理解、Interaction SDK 手势抓取），只用手势，不需要手柄。不使用 Unity。
 
-## 开发计划（MVP：太阳系）
+## 怎么打包安装（Windows）
 
-| 步骤 | 内容 | 文档 | 状态 |
-|---|---|---|---|
-| 1 | Windows 开发环境搭建（开发者模式、Unity、Meta 工具） | [docs/01-setup-windows.md](docs/01-setup-windows.md) | 待你完成 |
-| 2–3 | 太阳系主体：MRUK 找空地避开家具，太阳 + 8 颗行星公转；手势抓起放大，中英文名称和小知识；休息提醒 | [docs/02-solar-system-setup.md](docs/02-solar-system-setup.md) | 代码已完成，待在 Unity 里搭建场景 |
-| 4 | 打包上真机、和孩子试玩调整；整理素材授权清单 | — | 待开始 |
+1. 用 Android Studio 打开本仓库根目录（例如 `C:\Dev\quest3-living-room-mr`），等 Gradle 同步完成。
+2. Quest 3 用 USB 线连电脑（已开开发者模式并允许 USB 调试），顶部设备列表里选中 Quest 3。
+3. 点 ▶ Run。或者在命令行：`gradlew.bat installDebug`。
+4. 第一次启动会问"允许使用空间数据"，选 **允许**，太阳系才能避开家具。没有扫描过房间的话，先在头显 设置 > 物理空间 > 空间设置 里扫描客厅。
 
-MVP 之后：恐龙模式、问答闯关与徽章、中英语音朗读。
+## 玩法
+
+- 太阳系出现在地板上空地处（离地 15 cm），行星绕太阳逆时针公转、按真实倾角自转。
+- 伸手捏住或握住行星：行星放大，头顶出现中英文名字、数据和 3 条小知识；松手后飞回轨道。
+- 抓住太阳可以把整个太阳系拖到别处。
+- 每玩 15 分钟提醒休息 20 秒；累计 30 分钟后太阳系收起，提示今天就玩到这里。
+
+## 开发计划
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| 1 | 太阳系 MVP：找空地、公转自转、手势抓取、中英文卡片、休息提醒 | 代码完成，真机调试中 |
+| 2 | 和孩子试玩，调整大小、速度、文字 | 待开始 |
+| 3 | 恐龙模式、问答闯关与徽章、中英语音朗读 | MVP 之后 |
 
 ## 仓库结构
 
 ```
 quest3-living-room-mr/
-├── docs/              # 每一步的图文指南
-├── LivingRoomMR/      # Unity 项目
-│   └── Assets/_Project/   # 我们自己写的场景、脚本、素材都放这里，和 SDK 文件分开
-│       └── Scripts/SolarSystem/  # 太阳系模式的全部代码
-├── CREDITS.md         # 3D 模型、贴图、音频的来源和授权
-├── .gitignore         # 排除 Unity 自动生成的大文件夹
-└── .gitattributes     # 模型 / 贴图 / 音频走 Git LFS
+├── app/src/main/java/io/github/xperia888/livingroom/
+│   ├── MainActivity.kt            # 入口：透视、权限、房间扫描、手势事件
+│   ├── SolarSystemController.kt   # 太阳系玩法（公转、抓取、卡片、提示）
+│   ├── SolarLayout.kt             # 按空地大小算行星大小和轨道
+│   ├── RoomPlacement.kt           # 在房间里找空地、避开家具
+│   ├── BreakReminder.kt           # 休息提醒
+│   ├── CelestialData.kt           # 太阳和行星的数据与中英文小知识
+│   └── Textures.kt                # 用代码画出所有贴图和文字牌
+├── app/src/main/AndroidManifest.xml
+├── gradle/libs.versions.toml      # 依赖版本
+└── CREDITS.md                     # 素材与数据来源、授权
 ```
 
 ## 关于儿童使用
 
-根据 [Meta 家长须知](https://www.meta.com/quest/parent-info/)：Quest 3 需 10 岁以上使用，10 到 12 岁需使用家长管理的账号，10 岁以下不能使用。建议每次游玩时间短一些、经常休息（应用里会加休息提醒）。
+根据 [Meta 家长须知](https://www.meta.com/quest/parent-info/)：Quest 3 需 10 岁以上使用，10 到 12 岁需使用家长管理的账号，10 岁以下不能使用。建议每次游玩时间短一些、经常休息（应用里已有休息提醒）。
 
 ## 素材授权
 

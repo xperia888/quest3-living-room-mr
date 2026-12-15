@@ -165,7 +165,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   /** 输入事件计数：实体 id → 抓住 / 靠近它的手的数量 */
   private val grabCounts = HashMap<Long, Int>()
-  private val hoverCounts = HashMap<Long, Int>()
 
   private var layout = SolarLayout.compute(FOLLOW_RADIUS)
   private var center = Vector3(0f)
@@ -326,12 +325,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   fun onGrabEvent(entity: Entity, grabbed: Boolean) = count(grabCounts, entity, grabbed)
 
   fun onHoverEvent(entity: Entity, hovering: Boolean) {
-    lastHoverEventMs = System.currentTimeMillis()
-    count(hoverCounts, entity, hovering)
+    if (hovering) hoverSince[entity.id] = System.currentTimeMillis() else hoverSince.remove(entity.id)
   }
 
-  /** 防止漏掉"离开"事件导致一直停着：8 秒没有新的靠近事件就清零 */
-  private var lastHoverEventMs = 0L
+  /** 手靠近某个星球的时间；超过 3 秒没有新的"靠近"事件就当作已经离开（防止漏掉离开事件） */
+  private val hoverSince = HashMap<Long, Long>()
 
   private fun count(map: HashMap<Long, Int>, entity: Entity, up: Boolean) {
     val id = entity.id
@@ -357,7 +355,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val headReady = head.t.y > 0.3f || elapsed > 3f
     if (!headReady) return
 
-    if (hoverCounts.isNotEmpty() && System.currentTimeMillis() - lastHoverEventMs > 8000) hoverCounts.clear()
+    val nowMs = System.currentTimeMillis()
+    hoverSince.entries.removeAll { nowMs - it.value > 3000 }
     // 手靠近或抓着星球时：太阳系停止跟随、行星慢慢停下来，方便抓
     val interacting = bodies.any { isHeld(it) || isHovered(it) }
     interactTimer = if (interacting) INTERACT_HOLD else max(0f, interactTimer - dt)
@@ -419,7 +418,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     debugTimer += dt
     if (debugTimer < 5f) return
     debugTimer = 0f
-    Log.i(TAG, "debug center=$center following=$following interact=$interactTimer timeScale=$timeScale grabs=$grabCounts hovers=$hoverCounts")
+    Log.i(TAG, "debug center=$center following=$following interact=$interactTimer timeScale=$timeScale grabs=$grabCounts hovers=${hoverSince.keys}")
   }
 
   private fun isHeld(b: Body): Boolean {
@@ -432,7 +431,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     return false
   }
 
-  private fun isHovered(b: Body): Boolean = !hidden && (hoverCounts[b.entity.id] ?: 0) > 0
+  private fun isHovered(b: Body): Boolean = !hidden && hoverSince.containsKey(b.entity.id)
 
   private fun orbitTarget(b: Body): Vector3 {
     if (b.body.isSun) return center

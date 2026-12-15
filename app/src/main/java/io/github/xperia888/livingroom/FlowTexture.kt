@@ -43,7 +43,13 @@ class FlowTexture(
     /** 平时每秒更新 4 次就够顺滑（每次只移动不到 1 个像素）；被抓起放大时每秒 12 次 */
     private const val FPS_IDLE = 4f
     private const val FPS_FOCUS = 12f
-    private val executor = Executors.newFixedThreadPool(2) { r -> Thread(r, "planet-flow").apply { isDaemon = true } }
+    private val executor =
+        Executors.newSingleThreadExecutor { r ->
+          Thread(r, "planet-flow").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+          }
+        }
 
     /** 在南纬 15°～30° 之间找最"红"的一块，当作大红斑。 */
     fun findRedSpot(bmp: Bitmap): Swirl {
@@ -88,6 +94,11 @@ class FlowTexture(
   init {
     val scaled = if (source.width == width && source.height == height) source else Bitmap.createScaledBitmap(source, width, height, true)
     scaled.getPixels(src, 0, width, 0, 0, width, height)
+    // 预先转成 GPU 需要的字节顺序（小端 int = ABGR），之后只做整数混合
+    for (i in src.indices) {
+      val c = src[i]
+      src[i] = (c and 0xFF00FF00.toInt()) or ((c shr 16) and 0xFF) or ((c and 0xFF) shl 16)
+    }
     for (y in 0 until height) {
       val lat = ((0.5f - (y + 0.5f) / height) * PI).toFloat()
       rowSpeed[y] = speedAt(lat)
@@ -158,63 +169,68 @@ class FlowTexture(
     // 两个错开半个周期的相位，权重呈三角形，交替接力
     val pa = (t / PERIOD) % 1f
     val pb = (pa + 0.5f) % 1f
-    val wa = 1f - abs(2f * pa - 1f)
+    val wa = ((1f - abs(2f * pa - 1f)) * 256f).toInt().coerceIn(0, 256)
+    val wb = 256 - wa
     val ta = (pa - 0.5f) * PERIOD
     val tb = (pb - 0.5f) * PERIOD
     val row = IntArray(width)
     val s = swirl
+    val sy0 = if (s != null) ((s.cy - s.ry) * height).toInt() - 1 else Int.MAX_VALUE
+    val sy1 = if (s != null) ((s.cy + s.ry) * height).toInt() + 1 else Int.MIN_VALUE
     for (y in 0 until height) {
-      val shiftA = rowSpeed[y] * ta * width
-      val shiftB = rowSpeed[y] * tb * width
+      val base = y * width
+      // 快速路径：整行平移 + 整数混合（每像素十来次整数运算）
+      var ia = Math.floorMod(-(rowSpeed[y] * ta * width).toInt(), width)
+      var ib = Math.floorMod(-(rowSpeed[y] * tb * width).toInt(), width)
       for (x in 0 until width) {
-        val ca = sample(x, y, shiftA, ta, s)
-        val cb = sample(x, y, shiftB, tb, s)
-        row[x] = blendToAbgr(ca, cb, wa)
+        row[x] = blend(src[base + ia], src[base + ib], wa, wb)
+        if (++ia == width) ia = 0
+        if (++ib == width) ib = 0
       }
-      ints.position(y * width)
+      // 大红斑所在的几行：椭圆内的像素按旋转重新取样
+      if (s != null && y in sy0..sy1) {
+        val x0 = ((s.cx - s.rx) * width).toInt() - 1
+        val x1 = ((s.cx + s.rx) * width).toInt() + 1
+        for (xx in x0..x1) {
+          val x = Math.floorMod(xx, width)
+          val ca = swirlSample(x, y, ta, s) ?: continue
+          val cb = swirlSample(x, y, tb, s) ?: continue
+          row[x] = blend(ca, cb, wa, wb)
+        }
+      }
+      ints.position(base)
       ints.put(row)
     }
     out.rewind()
   }
 
-  private fun sample(x: Int, y: Int, shift: Float, phaseT: Float, s: Swirl?): Int {
-    var fx = x + 0.5f
-    var fy = y + 0.5f
-    if (s != null) {
-      // 输出坐标 → 风暴局部坐标（椭圆归一化），按反方向旋转找到来源像素
-      var dx = fx / width - s.cx
-      if (dx > 0.5f) dx -= 1f
-      if (dx < -0.5f) dx += 1f
-      val nx = dx / s.rx
-      val ny = (fy / height - s.cy) / s.ry
-      val r2 = nx * nx + ny * ny
-      if (r2 < 1f) {
-        // 边缘转得快、中心慢；南半球反气旋 → 从外面看是逆时针（贴图里 y 向下，所以取负）
-        val k = (1f - r2).pow(0.6f) * sqrt(r2)
-        val ang = (s.degPerSec * phaseT * k / 0.5f) * (PI.toFloat() / 180f)
-        val c = cos(ang)
-        val sn = sin(ang)
-        val rx = nx * c - ny * sn
-        val ry = nx * sn + ny * c
-        fx = (s.cx + rx * s.rx) * width
-        fy = (s.cy + ry * s.ry) * height
-      }
-    }
-    fx -= shift
-    var ix = floor(fx).toInt() % width
+  /** 椭圆外返回 null。风暴所在纬度的平移速度为 0（见 init），所以这里只需要旋转。 */
+  private fun swirlSample(x: Int, y: Int, phaseT: Float, s: Swirl): Int? {
+    var dx = (x + 0.5f) / width - s.cx
+    if (dx > 0.5f) dx -= 1f
+    if (dx < -0.5f) dx += 1f
+    val nx = dx / s.rx
+    val ny = ((y + 0.5f) / height - s.cy) / s.ry
+    val r2 = nx * nx + ny * ny
+    if (r2 >= 1f) return null
+    // 边缘转得快、中心慢；南半球反气旋，从外面看是逆时针
+    val k = (1f - r2).pow(0.6f) * sqrt(r2)
+    val ang = (s.degPerSec * phaseT * k / 0.5f) * (PI.toFloat() / 180f)
+    val c = cos(ang)
+    val sn = sin(ang)
+    val rx = nx * c - ny * sn
+    val ry = nx * sn + ny * c
+    var ix = floor((s.cx + rx * s.rx) * width).toInt() % width
     if (ix < 0) ix += width
-    val iy = fy.toInt().coerceIn(0, height - 1)
+    val iy = ((s.cy + ry * s.ry) * height).toInt().coerceIn(0, height - 1)
     return src[iy * width + ix]
   }
 
-  private fun blendToAbgr(a: Int, b: Int, wa: Float): Int {
-    val wb = 1f - wa
-    val al = ((a ushr 24) * wa + (b ushr 24) * wb).toInt()
-    val r = (((a shr 16) and 255) * wa + ((b shr 16) and 255) * wb).toInt()
-    val g = (((a shr 8) and 255) * wa + ((b shr 8) and 255) * wb).toInt()
-    val bl = ((a and 255) * wa + (b and 255) * wb).toInt()
-    // 内存里按 R,G,B,A 字节排列（小端 int = ABGR）
-    return (al shl 24) or (bl shl 16) or (g shl 8) or r
+  /** 两个颜色按 wa:wb（合计 256）混合，四个通道同时算。 */
+  private fun blend(a: Int, b: Int, wa: Int, wb: Int): Int {
+    val rb = (((a and 0xFF00FF) * wa + (b and 0xFF00FF) * wb) ushr 8) and 0xFF00FF
+    val ag = (((a ushr 8) and 0xFF00FF) * wa + ((b ushr 8) and 0xFF00FF) * wb) and 0xFF00FF00.toInt()
+    return rb or ag
   }
 }
 

@@ -3,7 +3,7 @@
 //   - 环由无数冰块和岩石组成，各自绕土星公转，内圈比外圈快（开普勒定律：角速度 ∝ 半径^-1.5）。
 //     用一层沿圆周拉长的明暗"团块"纹理表现，内圈团块明显跑得比外圈快；
 //   - B 环上的"辐条"：卡西尼号拍到的径向暗纹，随土星磁场一起转，会慢慢出现、消失；
-//   - 冰块反射阳光的闪烁：几百个小亮点随所在轨道公转，一闪一闪。
+//   - 冰块反射阳光的闪烁：几十个很小的亮点随所在轨道公转，偶尔轻轻一闪。
 // 做法同 FlowTexture：后台线程算像素，主线程上传。
 
 package io.github.xperia888.livingroom
@@ -37,7 +37,7 @@ class RingFlow(base: Bitmap) {
     private const val FPS = 8f
     private const val NT = 1024 // 团块纹理：圆周方向格数
     private const val NR = 96 // 团块纹理：半径方向格数
-    private const val SPARKLES = 260
+    private const val SPARKLES = 70
 
     /** 内边缘每秒转过的角度（弧度）：约 30 秒一圈 */
     private const val OMEGA_INNER = (2 * PI / 30.0).toFloat()
@@ -223,13 +223,14 @@ class RingFlow(base: Bitmap) {
     val half = SIZE / 2f
     for (k in 0 until SPARKLES) {
       val tw = sin(spPhase[k] + spFreq[k] * t)
-      if (tw < 0.6f) continue
-      val amt = ((tw - 0.6f) / 0.4f).pow(2f)
+      if (tw < 0.93f) continue
+      // 很短、很弱的一闪
+      val amt = ((tw - 0.93f) / 0.07f).pow(2f) * 0.55f
       val ang = spT0[k] + OMEGA_INNER * (spR[k] / Textures.RING_INNER).pow(-1.5f) * t
       val rr = spR[k] / Textures.RING_OUTER * half
       val cx = (half + cos(ang) * rr).toInt()
       val cy = (half + sin(ang) * rr).toInt()
-      for (oy in 0..1) for (ox in 0..1) {
+      for (oy in 0..0) for (ox in 0..0) {
         val px = cx + ox
         val py = cy + oy
         if (px !in 0 until SIZE || py !in 0 until SIZE) continue

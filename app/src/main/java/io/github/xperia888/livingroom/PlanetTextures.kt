@@ -59,6 +59,37 @@ object PlanetTextures {
     return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
   }
 
+  /**
+   * 火星沙尘暴：几团半透明的赭黄色沙尘（大部分区域透明）。
+   * 真实的火星沙尘暴会在几周内扩散、漂移，这里用 FlowTexture 让它们慢慢漂移和变浓变淡。
+   */
+  fun marsDust(width: Int = 512, height: Int = 256): Bitmap {
+    val rnd = java.util.Random(5)
+    val lat = FloatArray(4) { (rnd.nextFloat() - 0.5f) * 1.6f }
+    val lon = FloatArray(4) { rnd.nextFloat() * 6.283f }
+    val size = FloatArray(4) { 0.35f + rnd.nextFloat() * 0.35f }
+    val px = IntArray(width * height)
+    for (y in 0 until height) {
+      val la = (0.5f - (y + 0.5f) / height) * 3.1416f
+      for (x in 0 until width) {
+        val lo = (x + 0.5f) / width * 6.2832f
+        var a = 0f
+        for (k in 0 until 4) {
+          var dl = lo - lon[k]
+          if (dl > 3.1416f) dl -= 6.2832f
+          if (dl < -3.1416f) dl += 6.2832f
+          val d = sqrt((dl * kotlin.math.cos(la)).let { it * it } + (la - lat[k]).let { it * it }) / size[k]
+          a += (1f - d).coerceIn(0f, 1f)
+        }
+        // 边缘加一点碎云状的起伏
+        val wobble = 0.75f + 0.25f * kotlin.math.sin(lo * 7f + la * 5f) * kotlin.math.sin(lo * 13f - la * 9f)
+        val alpha = (a * wobble * 0.55f).coerceIn(0f, 0.55f)
+        px[y * width + x] = Color.argb((alpha * 255).toInt(), 214, 160, 104)
+      }
+    }
+    return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888)
+  }
+
   /** 土星环：用真实的环图（一条从内到外的色带）画成正方形圆环；没有贴图时用代码画。 */
   fun saturnRing(context: Context): Bitmap {
     val strip = load(context, "2k_saturn_ring_alpha.png") ?: return Textures.saturnRing()

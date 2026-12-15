@@ -194,8 +194,21 @@ class FlowTexture(
     val n1 = noise1!!
     val n2 = noise2!!
     val row = IntArray(width)
+    // 云层用：两个错开半个周期的相位（同 render()），平移量带小数，取样时左右两个像素插值，避免锯齿和撕裂
+    val pa = (t / PERIOD) % 1f
+    val pb = (pa + 0.5f) % 1f
+    val wa = ((1f - abs(2f * pa - 1f)) * 256f).toInt().coerceIn(0, 256)
+    val wb = 256 - wa
+    val ta = (pa - 0.5f) * PERIOD
+    val tb = (pb - 0.5f) * PERIOD
     for (y in 0 until height) {
       val base = y * width
+      val shA = rowSpeed[y] * ta * width
+      val shB = rowSpeed[y] * tb * width
+      val fA = ((shA - floor(shA)) * 256f).toInt()
+      val fB = ((shB - floor(shB)) * 256f).toInt()
+      var ja = Math.floorMod(-floor(shA).toInt() - 1, width)
+      var jb = Math.floorMod(-floor(shB).toInt() - 1, width)
       var i1 = Math.floorMod(-(rowSpeed[y] * t * width).toInt(), width)
       var i2 = Math.floorMod((rowSpeed[y] * 0.6f * t * width + t * 0.004f * width).toInt(), width)
       for (x in 0 until width) {
@@ -205,12 +218,19 @@ class FlowTexture(
         } else {
           val n = (n1[base + i1] + n2[base + i2]) ushr 1
           if (cloudAlpha) {
-            // 只改变云的浓淡（不透明度 0.45～1.4 倍），颜色不变
-            val fa = 115 + (n * 245 ushr 8)
-            val a = min(255, ((c ushr 24) * fa) ushr 8)
-            row[x] = (c and 0x00FFFFFF) or (a shl 24)
+            // 云随风带漂移（插值取样 + 双相位混合），同时浓淡慢慢变化（不透明度 0.6～1.3 倍）
+            val ja1 = if (ja + 1 == width) 0 else ja + 1
+            val jb1 = if (jb + 1 == width) 0 else jb + 1
+            val sa = blend(src[base + ja1], src[base + ja], 256 - fA, fA)
+            val sb = blend(src[base + jb1], src[base + jb], 256 - fB, fB)
+            val cc = blend(sa, sb, wa, wb)
+            val fa = 155 + (n * 180 ushr 8)
+            val a = min(255, ((cc ushr 24) * fa) ushr 8)
+            row[x] = (cc and 0x00FFFFFF) or (a shl 24)
             if (++i1 == width) i1 = 0
             if (++i2 == width) i2 = 0
+            if (++ja == width) ja = 0
+            if (++jb == width) jb = 0
             continue
           }
           val f = if (boil) 215 + (n * 85 ushr 8) else 205 + (n * 100 ushr 8) // 亮度起伏
@@ -222,6 +242,8 @@ class FlowTexture(
         }
         if (++i1 == width) i1 = 0
         if (++i2 == width) i2 = 0
+        if (++ja == width) ja = 0
+        if (++jb == width) jb = 0
       }
       ints.position(base)
       ints.put(row)
@@ -364,7 +386,10 @@ object FlowProfiles {
       }
 
   /** 地球云层：热带信风向西、中纬度西风带向东 */
-  val earthClouds: (Float) -> Float = { lat -> 0.012f * -cos(3f * lat) }
+  val earthClouds: (Float) -> Float = { lat -> 0.004f * -cos(3f * lat) }
+
+  /** 火星沙尘：随大气环流缓慢漂移 */
+  val marsDust: (Float) -> Float = { lat -> 0.004f * -cos(2f * lat) + 0.002f }
 
   /** 地球洋流：赤道洋流向西、中纬度向东（北太平洋/北大西洋环流的简化） */
   val earthOcean: (Float) -> Float = { lat -> 0.012f * -cos(3f * lat) + 0.004f }

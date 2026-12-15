@@ -152,6 +152,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var lastGrabTime = 0L
     /** 抓在手里时的姿态（停止自转，由手势或摇杆转动） */
     var inspectRot = Quaternion()
+    var cloudHeldDeg = 0f
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -240,6 +241,16 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         body.ring = plainEntity(ringUri)
       }
 
+      if (b.id == "mars") {
+        // 火星沙尘暴层：比地表略大一点的半透明球
+        val uri = "mesh://clouds/mars"
+        val cf = FlowTexture(PlanetTextures.marsDust(), 512, 256, FlowProfiles.marsDust, cloudAlpha = true)
+        body.cloudFlow = cf
+        activity.registerMeshCreator(uri) { _: Entity ->
+          SceneMesh.sphere(0.5f, SceneMaterial(cf.createTexture(), AlphaMode.TRANSLUCENT).apply { setRoughness(1f) })
+        }
+        body.clouds = plainEntity(uri)
+      }
       if (b.id == "earth") {
         PlanetTextures.earthClouds(activity)?.let { cloudBmp ->
           val uri = "mesh://clouds/earth"
@@ -607,7 +618,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         b.pos = b.pos.lerp(target, 1f - exp(-14f * dt))
         rotateInspected(b, head, holding, dt)
         rot = b.inspectRot
-        cloudRot = b.inspectRot
+        // 抓在手里时云层仍然相对地面慢慢漂移
+        b.cloudHeldDeg = (b.cloudHeldDeg + dt * 8f) % 360f
+        cloudRot = b.inspectRot * Quaternion(0f, b.cloudHeldDeg, 0f)
         b.inspect.setComponent(Transform(Pose(b.pos, rot)))
         b.inspect.setComponent(Scale(Vector3(b.diameter)))
       } else {

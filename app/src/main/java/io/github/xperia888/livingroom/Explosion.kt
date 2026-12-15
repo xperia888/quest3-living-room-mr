@@ -42,7 +42,20 @@ class FadeTexture private constructor(private val w: Int, private val h: Int, ar
       size: Int,
       initialFade: Float = 0f,
       pixel: (Float, Float) -> Int,
-  ) : this(size, size, IntArray(size * size) { i -> pixel((i % size + 0.5f) / size * 2f - 1f, (i / size + 0.5f) / size * 2f - 1f) }, initialFade)
+  ) : this(
+      size,
+      size,
+      IntArray(size * size) { i ->
+        val x = (i % size + 0.5f) / size * 2f - 1f
+        val y = (i / size + 0.5f) / size * 2f - 1f
+        // 边缘 10% 内强制淡出到完全透明，保证看不到方形边框
+        val edge = (minOf(1f - kotlin.math.abs(x), 1f - kotlin.math.abs(y)) / 0.1f).coerceIn(0f, 1f)
+        val c = pixel(x, y)
+        val a = ((c ushr 24) * edge * edge).toInt()
+        (c and 0x00FFFFFF) or (a shl 24)
+      },
+      initialFade,
+  )
 
   companion object {
     /** 用现成的 Bitmap 做一张固定（不透明度 100%）的贴图 */

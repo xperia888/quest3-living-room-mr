@@ -1,0 +1,172 @@
+// 文件位置：app/src/main/java/io/github/xperia888/livingroom/PlanetTextures.kt
+// 作用：
+//   1. 读取真实星球贴图（app/src/main/assets/textures/，来自 Solar System Scope，CC BY 4.0）。
+//      找不到贴图时自动退回 Textures.kt 里用代码画的表面。
+//   2. 画动态效果用的贴图：太阳光晕、大气辉光、抓取冲击波、地球云层。
+
+package io.github.xperia888.livingroom
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.util.Log
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+object PlanetTextures {
+  private const val TAG = "LivingRoomSolar"
+
+  private fun assetName(id: String): String =
+      when (id) {
+        "venus" -> "2k_venus_atmosphere.jpg"
+        "earth" -> "2k_earth_daymap.jpg"
+        else -> "2k_$id.jpg"
+      }
+
+  /** 大行星用 2048 宽，小的用 1024 宽，省显存。 */
+  private fun sampleSize(id: String): Int = if (id in setOf("earth", "jupiter", "saturn")) 1 else 2
+
+  fun load(context: Context, name: String, sample: Int = 1): Bitmap? =
+      try {
+        context.assets.open("textures/$name").use { input ->
+          BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+      } catch (t: Throwable) {
+        Log.w(TAG, "texture $name not found, using procedural")
+        null
+      }
+
+  /** 星球表面：优先真实贴图，否则用代码画。 */
+  fun surface(context: Context, body: CelestialBody, seed: Int): Bitmap =
+      load(context, assetName(body.id), sampleSize(body.id)) ?: Textures.surface(body.style, seed = seed)
+
+  /** 地球云层：把云图的亮度当作透明度（白云，其余透明）。没有贴图时返回 null。 */
+  fun earthClouds(context: Context): Bitmap? {
+    val src = load(context, "2k_earth_clouds.jpg", 2) ?: return null
+    val w = src.width
+    val h = src.height
+    val px = IntArray(w * h)
+    src.getPixels(px, 0, w, 0, 0, w, h)
+    for (i in px.indices) {
+      val l = Color.red(px[i])
+      px[i] = Color.argb((l * 0.9f).toInt(), 255, 255, 255)
+    }
+    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+  }
+
+  /** 土星环：用真实的环图（一条从内到外的色带）画成正方形圆环；没有贴图时用代码画。 */
+  fun saturnRing(context: Context): Bitmap {
+    val strip = load(context, "2k_saturn_ring_alpha.png") ?: return Textures.saturnRing()
+    val sw = strip.width
+    val sh = strip.height
+    val row = IntArray(sw)
+    strip.getPixels(row, 0, sw, 0, sh / 2, sw, 1)
+    val size = 512
+    val px = IntArray(size * size)
+    val half = size / 2f
+    for (y in 0 until size) {
+      for (x in 0 until size) {
+        val dx = (x + 0.5f - half) / half
+        val dy = (y + 0.5f - half) / half
+        val r = sqrt(dx * dx + dy * dy) * Textures.RING_OUTER
+        if (r < Textures.RING_INNER || r > Textures.RING_OUTER) continue
+        val u = (r - Textures.RING_INNER) / (Textures.RING_OUTER - Textures.RING_INNER)
+        px[y * size + x] = row[min(sw - 1, (u * sw).toInt())]
+      }
+    }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+  }
+
+  /** 星球的代表色：取赤道附近的平均色，再提高饱和度，让冲击波颜色更鲜明。 */
+  fun swatch(bmp: Bitmap): Int {
+    val small = Bitmap.createScaledBitmap(bmp, 64, 32, true)
+    var r = 0L
+    var g = 0L
+    var b = 0L
+    var n = 0
+    for (y in 8 until 24) for (x in 0 until 64) {
+      val c = small.getPixel(x, y)
+      r += Color.red(c)
+      g += Color.green(c)
+      b += Color.blue(c)
+      n++
+    }
+    val hsv = FloatArray(3)
+    Color.RGBToHSV((r / n).toInt(), (g / n).toInt(), (b / n).toInt(), hsv)
+    hsv[1] = min(1f, hsv[1] * 1.6f + 0.15f)
+    hsv[2] = max(0.85f, hsv[2])
+    return Color.HSVToColor(hsv)
+  }
+
+  /**
+   * 柔和的圆形光晕（太阳光晕、大气辉光）。
+   *
+   * @param edge 星球边缘在贴图里的半径（0..1，1 = 贴图边缘）
+   * @param strength 最亮处的不透明度
+   * @param falloff 越大，光晕越贴近星球边缘
+   */
+  fun glow(color: Int, edge: Float, strength: Float, falloff: Float, size: Int = 256): Bitmap {
+    val px = IntArray(size * size)
+    val half = size / 2f
+    val cr = Color.red(color)
+    val cg = Color.green(color)
+    val cb = Color.blue(color)
+    for (y in 0 until size) {
+      for (x in 0 until size) {
+        val dx = (x + 0.5f - half) / half
+        val dy = (y + 0.5f - half) / half
+        val r = sqrt(dx * dx + dy * dy)
+        if (r >= 1f) continue
+        val a =
+            if (r < edge) {
+              // 星球内部（会被星球挡住），从内向外淡入，避免边缘出现硬线
+              strength * ((r - edge * 0.85f) / (edge * 0.15f)).coerceIn(0f, 1f)
+            } else {
+              strength * ((1f - (r - edge) / (1f - edge)).coerceIn(0f, 1f)).pow(falloff)
+            }
+        px[y * size + x] = Color.argb((a * 255).toInt().coerceIn(0, 255), cr, cg, cb)
+      }
+    }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+  }
+
+  /** 冲击波圆环：外圈一道亮边（中心偏白），向内拖出一段渐淡的尾迹，中间透明。 */
+  fun shockwave(color: Int, size: Int = 256): Bitmap {
+    val px = IntArray(size * size)
+    val half = size / 2f
+    for (y in 0 until size) {
+      for (x in 0 until size) {
+        val dx = (x + 0.5f - half) / half
+        val dy = (y + 0.5f - half) / half
+        val r = sqrt(dx * dx + dy * dy)
+        if (r >= 1f) continue
+        val band = exp(-((r - 0.9f) / 0.045f).let { it * it })
+        val trail = if (r < 0.9f) ((r - 0.45f) / 0.45f).coerceIn(0f, 1f).pow(2f) * 0.45f else 0f
+        val a = (band + trail).coerceIn(0f, 1f)
+        val whiten = band * 0.55f
+        val cr = (Color.red(color) + (255 - Color.red(color)) * whiten).toInt()
+        val cg = (Color.green(color) + (255 - Color.green(color)) * whiten).toInt()
+        val cb = (Color.blue(color) + (255 - Color.blue(color)) * whiten).toInt()
+        px[y * size + x] = Color.argb((a * 255).toInt(), cr, cg, cb)
+      }
+    }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+  }
+
+  /** 各星球大气辉光的颜色；没有明显大气的返回 null。 */
+  fun atmosphereColor(id: String): Int? =
+      when (id) {
+        "venus" -> Color.rgb(255, 226, 160)
+        "earth" -> Color.rgb(110, 170, 255)
+        "mars" -> Color.rgb(255, 150, 110)
+        "jupiter" -> Color.rgb(255, 220, 180)
+        "saturn" -> Color.rgb(255, 230, 170)
+        "uranus" -> Color.rgb(160, 240, 255)
+        "neptune" -> Color.rgb(110, 150, 255)
+        else -> null
+      }
+}

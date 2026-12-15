@@ -68,6 +68,8 @@ class MainActivity : AppSystemActivity() {
                 when (type) {
                   PointerEventType.Select.id -> solar.onGrabEvent(ent, true)
                   PointerEventType.Unselect.id -> solar.onGrabEvent(ent, false)
+                  PointerEventType.Hover.id -> solar.onHoverEvent(ent, true)
+                  PointerEventType.Unhover.id -> solar.onHoverEvent(ent, false)
                 }
               }
             }

@@ -2,13 +2,16 @@
 // 作用：太阳系的全部"玩法"逻辑，每帧由 MainActivity.onSceneTick() 调用：
 //   - 创建太阳、8 大行星、土星环、名牌、轨道线、知识卡片、提示牌；
 //   - 行星公转 + 自转（带真实的自转轴倾角）；
-//   - 用手抓起行星：行星变大、头顶出现中英文知识卡片；松手后行星沿弧线飞回轨道；
+//   - 用手抓起行星：行星在手指前方弹出放大，从星球中部横向散开同色冲击波，
+//     头顶出现中英文知识卡片；松手后行星沿弧线飞回轨道；
+//   - 动态效果：太阳光晕脉动、大气辉光、地球云层流动；
 //   - 太阳系跟随孩子，始终在正前方腰部高度；
 //   - 休息提醒（见 BreakReminder.kt）。
 
 package io.github.xperia888.livingroom
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.util.Log
 import com.meta.spatial.core.Entity
@@ -37,6 +40,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 class SolarSystemController(private val activity: AppSystemActivity) {
@@ -53,10 +57,21 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 腰部高度 ≈ 眼睛高度 × 0.62（站着、坐着都适用） */
     private const val WAIST_RATIO = 0.62f
 
-    /** 偏离超过这个距离（米）或角度（度）才开始跟随 */
-    private const val FOLLOW_START_DIST = 0.45f
-    private const val FOLLOW_START_ANGLE = 40f
-    private const val FOLLOW_SPEED = 2.5f
+    /** 偏离超过这个距离（米）或角度（度），并且持续一段时间，才开始跟随 */
+    private const val FOLLOW_START_DIST = 0.9f
+    private const val FOLLOW_START_ANGLE = 70f
+    private const val FOLLOW_DELAY = 1.5f
+    private const val FOLLOW_SPEED = 1.2f
+
+    /** 手靠近或抓过星球后，这么多秒内不跟随、不公转 */
+    private const val INTERACT_HOLD = 4f
+
+    /** 抓起时的弹出动画时长（秒） */
+    private const val POP_SECONDS = 0.45f
+
+    /** 冲击波扩散时长（秒）和最终大小（相对放大后的星球直径） */
+    private const val SHOCK_SECONDS = 0.7f
+    private const val SHOCK_MAX = 4.5f
 
     /** 松手后飞回轨道的时间（秒） */
     private const val RETURN_SECONDS = 0.9f
@@ -101,16 +116,32 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   private inner class Body(var layout: PlanetLayout) {
     val body = layout.body
+    /** 在轨道上的星球，也是用手抓的那个物体 */
     lateinit var entity: Entity
+    /** 抓起时显示在手指前方的放大版星球 */
+    lateinit var inspect: Entity
     var ring: Entity? = null
+    var clouds: Entity? = null
+    var halo: Entity? = null
+    var halo2: Entity? = null
+    val shocks = mutableListOf<Entity>()
+    val shockMats = HashMap<Int, SceneMaterial>()
     lateinit var tag: Entity
     lateinit var card: Entity
+    var swatch = Color.WHITE
 
     var angle = layout.startAngle
     var spinDeg = 0f
-    var diameter = layout.diameter
+    var cloudDeg = 0f
+    /** 当前显示的位置和直径（抓着时 = 手指前方的放大版） */
     var pos = Vector3(0f)
+    var diameter = layout.diameter
     var held = false
+    var hovered = false
+    var popT = 1f
+    var shockT = -1f
+    var shockPos = Vector3(0f)
+    var shockD = 0f
     var returnT = -1f
     var returnFrom = Vector3(0f)
     var cardTimer = 0f
@@ -129,13 +160,17 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private val messages = HashMap<Msg, Entity>()
   private val visibleState = HashMap<Long, Boolean>()
 
-  /** 被输入事件标记为"正在被抓"的实体 id → 抓住它的手的数量 */
+  /** 输入事件计数：实体 id → 抓住 / 靠近它的手的数量 */
   private val grabCounts = HashMap<Long, Int>()
+  private val hoverCounts = HashMap<Long, Int>()
 
   private var layout = SolarLayout.compute(FOLLOW_RADIUS)
   private var center = Vector3(0f)
   private var placed = false
   private var following = false
+  private var offTimer = 0f
+  private var interactTimer = 0f
+  private var timeScale = 1f
   private var orbitVersion = 0
   private var elapsed = 0f
   private var lastNanos = 0L
@@ -152,9 +187,10 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val layouts = listOf(layout.sun) + layout.planets
     for ((i, b) in all.withIndex()) {
       val body = Body(layouts[i])
+      val bmp = PlanetTextures.surface(activity, b, i + 1)
+      body.swatch = PlanetTextures.swatch(bmp)
       val surfaceUri = "mesh://body/${b.id}"
       activity.registerMeshCreator(surfaceUri) { _: Entity ->
-        val bmp = Textures.surface(b.style, seed = i + 1)
         val mat =
             if (b.isSun) SceneMaterial(SceneTexture(bmp), AlphaMode.OPAQUE, SceneMaterial.UNLIT_SHADER)
             else SceneMaterial(SceneTexture(bmp), AlphaMode.OPAQUE)
@@ -173,21 +209,58 @@ class SolarSystemController(private val activity: AppSystemActivity) {
                   Grabbable(true, GrabbableType.PIVOT_Y),
               )
           )
+      body.inspect = plainEntity(surfaceUri)
+      setVisible(body.inspect, false)
 
       if (b.hasRings) {
         val ringUri = "mesh://ring/${b.id}"
         val half = 0.5f * Textures.RING_OUTER
+        val ringBmp = PlanetTextures.saturnRing(activity)
         activity.registerMeshCreator(ringUri) { _: Entity ->
-          SceneMesh.quad(Vector3(-half, -half, 0f), Vector3(half, half, 0f), quadMaterial(Textures.saturnRing()))
+          SceneMesh.quad(Vector3(-half, -half, 0f), Vector3(half, half, 0f), quadMaterial(ringBmp))
         }
-        body.ring =
-            Entity.create(
-                listOf(Mesh(Uri.parse(ringUri), MeshCollision.NoCollision), Transform(Pose(Vector3(0f, -10f, 0f))), Scale(Vector3(body.diameter)))
+        body.ring = plainEntity(ringUri)
+      }
+
+      if (b.id == "earth") {
+        PlanetTextures.earthClouds(activity)?.let { cloudBmp ->
+          val uri = "mesh://clouds/earth"
+          activity.registerMeshCreator(uri) { _: Entity ->
+            SceneMesh.sphere(
+                0.5f,
+                SceneMaterial(SceneTexture(cloudBmp), AlphaMode.TRANSLUCENT).apply { setRoughness(1f) },
             )
+          }
+          body.clouds = plainEntity(uri)
+        }
+      }
+
+      // 光晕：太阳是两层会脉动的大光晕，有大气的行星是一圈贴着边缘的辉光
+      if (b.isSun) {
+        body.halo = quadEntity("mesh://halo/sun", 1f, 1f) { PlanetTextures.glow(Color.rgb(255, 190, 90), 1f / 3f, 0.75f, 2.2f) }
+        body.halo2 = quadEntity("mesh://halo2/sun", 1f, 1f) { PlanetTextures.glow(Color.rgb(255, 140, 40), 0.22f, 0.45f, 1.4f) }
+      } else {
+        PlanetTextures.atmosphereColor(b.id)?.let { c ->
+          body.halo = quadEntity("mesh://halo/${b.id}", 1f, 1f) { PlanetTextures.glow(c, 0.77f, 0.6f, 1.6f) }
+        }
+      }
+
+      // 冲击波：两道，颜色和星球一致
+      for (k in 0 until 2) {
+        val uri = "mesh://shock/${b.id}/$k"
+        val color = body.swatch
+        activity.registerMeshCreator(uri) { _: Entity ->
+          val mat = quadMaterial(PlanetTextures.shockwave(color))
+          body.shockMats[k] = mat
+          SceneMesh.quad(Vector3(-0.5f, -0.5f, 0f), Vector3(0.5f, 0.5f, 0f), mat)
+        }
+        val e = plainEntity(uri)
+        setVisible(e, false)
+        body.shocks += e
       }
 
       body.tag = quadEntity("mesh://tag/${b.id}", TAG_W, TAG_H) { Textures.nameTag(b.nameZh, b.nameEn) }
-      val swatch = Textures.swatch(b.style)
+      val swatch = body.swatch
       body.card = quadEntity("mesh://card/${b.id}", CARD_W, CARD_H) { Textures.infoCard(b, swatch) }
       setVisible(body.card, false)
       bodies += body
@@ -214,13 +287,16 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         setSidedness(MaterialSidedness.DOUBLE_SIDED)
       }
 
+  private fun plainEntity(uri: String): Entity =
+      Entity.create(
+          listOf(Mesh(Uri.parse(uri), MeshCollision.NoCollision), Transform(Pose(Vector3(0f, -10f, 0f))), Scale(Vector3(1f)))
+      )
+
   private fun quadEntity(uri: String, w: Float, h: Float, bitmap: () -> Bitmap): Entity {
     activity.registerMeshCreator(uri) { _: Entity ->
       SceneMesh.quad(Vector3(-w / 2f, -h / 2f, 0f), Vector3(w / 2f, h / 2f, 0f), quadMaterial(bitmap()))
     }
-    return Entity.create(
-        listOf(Mesh(Uri.parse(uri), MeshCollision.NoCollision), Transform(Pose(Vector3(0f, -10f, 0f))), Scale(Vector3(1f)))
-    )
+    return plainEntity(uri)
   }
 
   private fun rebuildOrbits() {
@@ -236,10 +312,20 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   // ---------------------------------------------------------------- 外部事件
 
-  fun onGrabEvent(entity: Entity, grabbed: Boolean) {
+  fun onGrabEvent(entity: Entity, grabbed: Boolean) = count(grabCounts, entity, grabbed)
+
+  fun onHoverEvent(entity: Entity, hovering: Boolean) {
+    lastHoverEventMs = System.currentTimeMillis()
+    count(hoverCounts, entity, hovering)
+  }
+
+  /** 防止漏掉"离开"事件导致一直停着：8 秒没有新的靠近事件就清零 */
+  private var lastHoverEventMs = 0L
+
+  private fun count(map: HashMap<Long, Int>, entity: Entity, up: Boolean) {
     val id = entity.id
-    val n = (grabCounts[id] ?: 0) + if (grabbed) 1 else -1
-    if (n <= 0) grabCounts.remove(id) else grabCounts[id] = n
+    val n = (map[id] ?: 0) + if (up) 1 else -1
+    if (n <= 0) map.remove(id) else map[id] = n
   }
 
   fun onPause() = reminder.onPause()
@@ -260,12 +346,19 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val headReady = head.t.y > 0.3f || elapsed > 3f
     if (!headReady) return
 
+    if (hoverCounts.isNotEmpty() && System.currentTimeMillis() - lastHoverEventMs > 8000) hoverCounts.clear()
+    // 手靠近或抓着星球时：太阳系停止跟随、行星慢慢停下来，方便抓
+    val interacting = bodies.any { isHeld(it) || isHovered(it) }
+    interactTimer = if (interacting) INTERACT_HOLD else max(0f, interactTimer - dt)
+    timeScale = approach(timeScale, if (interactTimer > 0f) 0f else 1f, dt, 3f)
+
     updateFollow(head, dt)
 
     if (reminder.tick(dt)) applyReminderState()
     val frozen = reminder.state != BreakReminder.State.PLAYING
 
-    updateBodies(dt, frozen)
+    updateBodies(head, dt, frozen)
+    updateEffects(head, dt)
     logGrabDebug(dt)
     updateLabels(head, dt)
     updateMessage(head, dt)
@@ -273,8 +366,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   /**
    * 跟随：太阳系始终在孩子正前方、腰部高度。
-   * 走动或转身超过一定距离/角度时才慢慢跟过来（小幅移动不跟，方便伸手去抓）；
-   * 手里抓着星球时不跟随。
+   * 只有走开或转身比较多、并持续 1.5 秒以上，才慢慢跟过来；
+   * 手靠近或抓着星球时（以及之后 4 秒）不跟随。
    */
   private fun updateFollow(head: Pose, dt: Float) {
     val fwd = RoomPlacement.flatForward(head)
@@ -286,16 +379,20 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       showMessage(Msg.HINT, 20f)
       return
     }
-    if (bodies.any { it.held }) return
+    if (interactTimer > 0f) {
+      following = false
+      offTimer = 0f
+      return
+    }
     val offset = Vector3(desired.x - center.x, 0f, desired.z - center.z)
     val toCenter = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
     val angle = if (toCenter.length() < 1e-3f) 0f else toCenter.angleBetweenDegrees(fwd)
-    if (!following && (offset.length() > FOLLOW_START_DIST || angle > FOLLOW_START_ANGLE || abs(desired.y - center.y) > 0.2f)) {
-      following = true
-    }
+    val off = offset.length() > FOLLOW_START_DIST || angle > FOLLOW_START_ANGLE || abs(desired.y - center.y) > 0.25f
+    offTimer = if (off) offTimer + dt else 0f
+    if (!following && offTimer > FOLLOW_DELAY) following = true
     if (following) {
       center = center.lerp(desired, 1f - exp(-FOLLOW_SPEED * dt))
-      if (center.distanceTo(desired) < 0.03f) following = false
+      if (center.distanceTo(desired) < 0.05f) following = false
     }
   }
 
@@ -306,14 +403,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     debugTimer += dt
     if (debugTimer < 5f) return
     debugTimer = 0f
-    val e = bodies.getOrNull(3)?.entity ?: return // 地球
-    val isdk = if (e.hasComponent<IsdkGrabbable>()) e.getComponent<IsdkGrabbable>().grabState.name else "none"
-    val col = if (e.hasComponent<IsdkSphereCollider>()) e.getComponent<IsdkSphereCollider>().radius else -1f
-    val pos = e.getComponent<Transform>().transform.t
-    Log.i(TAG, "debug earth isdkGrabbable=$isdk collider=$col scale=${bodies[3].diameter} pos=$pos center=$center counts=$grabCounts")
+    Log.i(TAG, "debug center=$center following=$following interact=$interactTimer timeScale=$timeScale grabs=$grabCounts hovers=$hoverCounts")
   }
 
   private fun isHeld(b: Body): Boolean {
+    if (hidden) return false
     if ((grabCounts[b.entity.id] ?: 0) > 0) return true
     if (b.entity.hasComponent<Grabbable>() && b.entity.getComponent<Grabbable>().isGrabbed) return true
     if (b.entity.hasComponent<IsdkGrabbable>()) {
@@ -322,6 +416,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     return false
   }
 
+  private fun isHovered(b: Body): Boolean = !hidden && (hoverCounts[b.entity.id] ?: 0) > 0
+
   private fun orbitTarget(b: Body): Vector3 {
     if (b.body.isSun) return center
     val r = b.layout.orbitRadius
@@ -329,24 +425,30 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     return Vector3(center.x + cos(b.angle) * r, center.y, center.z - sin(b.angle) * r)
   }
 
-  private fun updateBodies(dt: Float, frozen: Boolean) {
+  private fun updateBodies(head: Pose, dt: Float, frozen: Boolean) {
     for (b in bodies) {
-      val heldNow = !hidden && isHeld(b)
+      val heldNow = isHeld(b)
+      b.hovered = isHovered(b)
       if (!frozen) {
-        if (b.layout.orbitSeconds > 0f) b.angle += dt * 2f * PI.toFloat() / b.layout.orbitSeconds
+        if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
+        // 自转不停，看起来一直在"活动"
         b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
+        b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.8f)) % 360f
       }
+      val rot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
 
       if (heldNow) {
         if (!b.held) onGrabStart(b)
-        b.pos = b.entity.getComponent<Transform>().transform.t
-        b.diameter = approach(b.diameter, b.layout.inspectDiameter, dt, 8f)
+        // 被抓的物体跟着手走；放大版星球显示在手指前方（远离眼睛的方向）
+        val hand = b.entity.getComponent<Transform>().transform.t
+        val dir = (hand - head.t).let { if (it.length() < 1e-3f) RoomPlacement.flatForward(head) else it.normalize() }
+        b.popT = min(1f, b.popT + dt / POP_SECONDS)
+        b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT))
+        b.pos = hand + dir * (b.diameter / 2f + 0.02f)
+        b.inspect.setComponent(Transform(Pose(b.pos, rot)))
+        b.inspect.setComponent(Scale(Vector3(b.diameter)))
       } else {
-        if (b.held) {
-          b.returnT = 0f
-          b.returnFrom = b.pos
-          b.cardTimer = CARD_LINGER
-        }
+        if (b.held) onGrabEnd(b)
         val target = orbitTarget(b)
         b.pos =
             if (b.returnT >= 0f) {
@@ -359,28 +461,85 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             } else {
               target
             }
-        b.diameter = approach(b.diameter, b.layout.diameter, dt, 6f)
-        val rot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
+        val want = b.layout.diameter * (if (b.hovered) 1.2f else 1f)
+        b.diameter = approach(b.diameter, want, dt, 6f)
         b.entity.setComponent(Transform(Pose(b.pos, rot)))
+        b.entity.setComponent(Scale(Vector3(b.diameter)))
         if (b.cardTimer > 0f) b.cardTimer -= dt
       }
       b.held = heldNow
-      b.entity.setComponent(Scale(Vector3(b.diameter)))
 
       b.ring?.let { ring ->
-        val rot = (if (heldNow) b.entity.getComponent<Transform>().transform.q else b.tilt) * Quaternion(-90f, 0f, 0f)
-        ring.setComponent(Transform(Pose(b.pos, rot)))
+        ring.setComponent(Transform(Pose(b.pos, b.tilt * Quaternion(-90f, 0f, 0f))))
         ring.setComponent(Scale(Vector3(b.diameter)))
+      }
+      b.clouds?.let { c ->
+        c.setComponent(Transform(Pose(b.pos, b.tilt * Quaternion(0f, b.cloudDeg, 0f))))
+        c.setComponent(Scale(Vector3(b.diameter * 1.015f)))
       }
     }
   }
 
   private fun onGrabStart(b: Body) {
     b.returnT = -1f
+    b.popT = 0f
     b.lastGrabTime = System.nanoTime()
     everGrabbed = true
+    setVisible(b.entity, false)
+    setVisible(b.inspect, true)
+    // 冲击波从星球中部开始横向散开
+    b.shockT = 0f
     if (currentMsg == Msg.HINT) hideMessage()
     Log.i(TAG, "Grabbed ${b.body.id}")
+  }
+
+  private fun onGrabEnd(b: Body) {
+    setVisible(b.inspect, false)
+    setVisible(b.entity, !hidden)
+    b.returnT = 0f
+    b.returnFrom = b.pos
+    b.cardTimer = CARD_LINGER
+    Log.i(TAG, "Released ${b.body.id}")
+  }
+
+  /** 光晕脉动、冲击波扩散。 */
+  private fun updateEffects(head: Pose, dt: Float) {
+    for (b in bodies) {
+      val show = !hidden
+      b.halo?.let { h ->
+        setVisible(h, show)
+        val pulse = if (b.body.isSun) 1f + 0.06f * sin(elapsed * 2.1f) + 0.03f * sin(elapsed * 5.3f) else 1f + 0.04f * sin(elapsed * 1.6f + b.layout.startAngle)
+        val size = b.diameter * (if (b.body.isSun) 3f else 1.3f) * pulse
+        // 光晕放在星球中心、正对眼睛，中间部分会被星球本身挡住，只露出外圈
+        h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, elapsed * 4f))))
+        h.setComponent(Scale(Vector3(size)))
+      }
+      b.halo2?.let { h ->
+        setVisible(h, show)
+        val pulse = 1f + 0.1f * sin(elapsed * 1.3f + 1f)
+        h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, -elapsed * 7f))))
+        h.setComponent(Scale(Vector3(b.diameter * 4.2f * pulse)))
+      }
+
+      if (b.shockT >= 0f) {
+        b.shockT += dt
+        b.shocks.forEachIndexed { k, e ->
+          val t = (b.shockT - k * 0.15f) / SHOCK_SECONDS
+          if (t < 0f || t > 1f) {
+            setVisible(e, false)
+          } else {
+            setVisible(e, true)
+            val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+            val d = b.diameter * SolarLayout.lerp(0.9f, SHOCK_MAX * (if (k == 0) 1f else 0.75f), ease)
+            // 横向（水平面）散开，位置在星球中部
+            e.setComponent(Transform(Pose(b.pos, Quaternion(-90f, 0f, 0f))))
+            e.setComponent(Scale(Vector3(d)))
+            b.shockMats[k]?.setAlbedoColor(Color.valueOf(1f, 1f, 1f, (1f - t) * (1f - t)))
+          }
+        }
+        if (b.shockT > SHOCK_SECONDS + 0.2f) b.shockT = -1f
+      }
+    }
   }
 
   private fun updateLabels(head: Pose, dt: Float) {
@@ -463,7 +622,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     hidden = h
     for (b in bodies) {
       setVisible(b.entity, !h)
+      if (h) setVisible(b.inspect, false)
       b.ring?.let { setVisible(it, !h) }
+      b.clouds?.let { setVisible(it, !h) }
       b.entity.setComponent(Grabbable(!h, GrabbableType.PIVOT_Y))
     }
   }
@@ -486,4 +647,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       cur + (target - cur) * (1f - exp(-rate * dt))
 
   private fun smooth(t: Float) = t * t * (3f - 2f * t)
+
+  /** 先冲过头一点再回来的缓动，用于"弹出"放大。 */
+  private fun backOut(t: Float): Float {
+    val c = 1.9f
+    val x = t - 1f
+    return 1f + (c + 1f) * x * x * x + c * x * x
+  }
 }

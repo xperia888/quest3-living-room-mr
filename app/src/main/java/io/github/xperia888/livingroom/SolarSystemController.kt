@@ -2,9 +2,9 @@
 // 作用：太阳系的全部"玩法"逻辑，每帧由 MainActivity.onSceneTick() 调用：
 //   - 创建太阳、8 大行星、土星环、名牌、轨道线、知识卡片、提示牌；
 //   - 行星公转 + 自转（带真实的自转轴倾角）；
-//   - 用手抓起行星：行星在手指前方弹出放大，从星球中部横向散开同色冲击波，
+//   - 用手抓起行星：行星在手指上方弹出放大，从星球中部横向散开同色冲击波，
 //     头顶出现中英文知识卡片；松手后行星沿弧线飞回轨道；
-//   - 动态效果：太阳光晕脉动、大气辉光、地球云层流动；
+//   - 动态效果：太阳光晕脉动、大气辉光、各纬度云带流动（FlowTexture.kt）、木星大红斑旋转、地球云层流动；
 //   - 太阳系跟随孩子，始终在正前方腰部高度；
 //   - 休息提醒（见 BreakReminder.kt）。
 
@@ -129,6 +129,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     lateinit var tag: Entity
     lateinit var card: Entity
     var swatch = Color.WHITE
+    /** 会流动的表面 / 云层贴图（没有大气流动的星球为 null） */
+    var flow: FlowTexture? = null
+    var cloudFlow: FlowTexture? = null
 
     var angle = layout.startAngle
     var spinDeg = 0f
@@ -189,11 +192,17 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val body = Body(layouts[i])
       val bmp = PlanetTextures.surface(activity, b, i + 1)
       body.swatch = PlanetTextures.swatch(bmp)
+      FlowProfiles.forBody(b.id)?.let { profile ->
+        val big = b.id == "jupiter"
+        val swirl = if (big) FlowTexture.findRedSpot(bmp) else null
+        body.flow = FlowTexture(bmp, if (big) 1024 else 512, if (big) 512 else 256, profile, swirl)
+      }
       val surfaceUri = "mesh://body/${b.id}"
       activity.registerMeshCreator(surfaceUri) { _: Entity ->
+        val tex = body.flow?.createTexture() ?: SceneTexture(bmp)
         val mat =
-            if (b.isSun) SceneMaterial(SceneTexture(bmp), AlphaMode.OPAQUE, SceneMaterial.UNLIT_SHADER)
-            else SceneMaterial(SceneTexture(bmp), AlphaMode.OPAQUE)
+            if (b.isSun) SceneMaterial(tex, AlphaMode.OPAQUE, SceneMaterial.UNLIT_SHADER)
+            else SceneMaterial(tex, AlphaMode.OPAQUE)
         if (!b.isSun) mat.setRoughness(0.9f)
         SceneMesh.sphere(0.5f, mat)
       }
@@ -225,10 +234,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (b.id == "earth") {
         PlanetTextures.earthClouds(activity)?.let { cloudBmp ->
           val uri = "mesh://clouds/earth"
+          val cf = FlowTexture(cloudBmp, 512, 256, FlowProfiles.earthClouds)
+          body.cloudFlow = cf
           activity.registerMeshCreator(uri) { _: Entity ->
             SceneMesh.sphere(
                 0.5f,
-                SceneMaterial(SceneTexture(cloudBmp), AlphaMode.TRANSLUCENT).apply { setRoughness(1f) },
+                SceneMaterial(cf.createTexture(), AlphaMode.TRANSLUCENT).apply { setRoughness(1f) },
             )
           }
           body.clouds = plainEntity(uri)
@@ -359,6 +370,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     updateBodies(head, dt, frozen)
     updateEffects(head, dt)
+    for (b in bodies) {
+      val run = !frozen && !hidden
+      b.flow?.tick(dt, run, b.held)
+      b.cloudFlow?.tick(dt, run, b.held)
+    }
     logGrabDebug(dt)
     updateLabels(head, dt)
     updateMessage(head, dt)
@@ -439,12 +455,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
       if (heldNow) {
         if (!b.held) onGrabStart(b)
-        // 被抓的物体跟着手走；放大版星球显示在手指前方（远离眼睛的方向）
+        // 被抓的物体跟着手走
         val hand = b.entity.getComponent<Transform>().transform.t
-        val dir = (hand - head.t).let { if (it.length() < 1e-3f) RoomPlacement.flatForward(head) else it.normalize() }
         b.popT = min(1f, b.popT + dt / POP_SECONDS)
         b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT))
-        b.pos = hand + dir * (b.diameter / 2f + 0.02f)
+        // 放大版星球浮在手指正上方
+        b.pos = hand + UP * (b.diameter / 2f + 0.03f)
         b.inspect.setComponent(Transform(Pose(b.pos, rot)))
         b.inspect.setComponent(Scale(Vector3(b.diameter)))
       } else {

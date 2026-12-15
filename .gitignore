@@ -1,0 +1,57 @@
+# ===== Unity 项目（位于 LivingRoomMR/ 子文件夹）=====
+# 这些文件夹由 Unity 自动生成，体积大，随时可以重新生成，不要上传
+/LivingRoomMR/[Ll]ibrary/
+/LivingRoomMR/[Tt]emp/
+/LivingRoomMR/[Oo]bj/
+/LivingRoomMR/[Bb]uild/
+/LivingRoomMR/[Bb]uilds/
+/LivingRoomMR/[Ll]ogs/
+/LivingRoomMR/[Uu]ser[Ss]ettings/
+/LivingRoomMR/[Mm]emoryCaptures/
+/LivingRoomMR/[Rr]ecordings/
+
+# Asset Store 工具
+/LivingRoomMR/[Aa]ssets/AssetStoreTools*
+
+# 打包产物
+*.apk
+*.aab
+*.apk.meta
+*.aab.meta
+/LivingRoomMR/[Aa]ssets/[Ss]treamingAssets/aa.meta
+/LivingRoomMR/[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# IDE / 编辑器生成文件
+.vs/
+.vscode/
+.idea/
+.gradle/
+ExportedObj/
+.consulo/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# Unity 崩溃报告等
+sysinfo.txt
+crashlytics-build.properties
+mono_crash.*
+
+# 系统文件
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -47,11 +47,14 @@ class FlowTexture(
   companion object {
     private const val TAG = "LivingRoomSolar"
     private const val PERIOD = 10f
-    /** 平时每秒更新 8 次（带小数插值，每次只移动零点几个像素，看起来很顺滑）；被抓起放大时 15 次 */
-    private const val FPS_IDLE = 8f
+    /**
+     * 在轨道上的小星球只有几厘米大，每秒更新 4 次就够（带小数插值，每次只移动零点几个像素）；
+     * 被抓起放大、凑近看时每秒 15 次，看起来更丝滑。这样省 CPU，头显不容易发热。
+     */
+    private const val FPS_IDLE = 4f
     private const val FPS_FOCUS = 15f
     private val executor =
-        Executors.newFixedThreadPool(2) { r ->
+        Executors.newSingleThreadExecutor { r ->
           Thread(r, "planet-flow").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY

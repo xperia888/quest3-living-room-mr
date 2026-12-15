@@ -33,7 +33,8 @@ class RingFlow(base: Bitmap) {
   companion object {
     private const val TAG = "LivingRoomSolar"
     private const val SIZE = 512
-    private const val FPS = 12f
+    private const val FPS_IDLE = 4f
+    private const val FPS_FOCUS = 15f
     private const val NT = 1024 // 团块纹理：圆周方向格数
     private const val NR = 96 // 团块纹理：半径方向格数
 
@@ -118,7 +119,7 @@ class RingFlow(base: Bitmap) {
     return tex
   }
 
-  fun tick(dt: Float, running: Boolean) {
+  fun tick(dt: Float, running: Boolean, focused: Boolean = false) {
     val tex = texture ?: return
     ready.getAndSet(null)?.let { buf ->
       try {
@@ -130,7 +131,7 @@ class RingFlow(base: Bitmap) {
     if (!running) return
     time += dt
     sinceLast += dt
-    if (sinceLast < 1f / FPS || busy.get()) return
+    if (sinceLast < 1f / (if (focused) FPS_FOCUS else FPS_IDLE) || busy.get()) return
     sinceLast = 0f
     busy.set(true)
     next = 1 - next

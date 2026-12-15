@@ -396,7 +396,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val run = !frozen && !hidden
       b.flow?.tick(dt, run, b.held)
       b.cloudFlow?.tick(dt, run, b.held)
-      b.ringFlow?.tick(dt, run)
+      b.ringFlow?.tick(dt, run, b.held)
     }
     sunActivity.tick(dt, sun.pos, sun.diameter, sun.curRot, head, !hidden)
     logGrabDebug(dt)

@@ -4,7 +4,8 @@
 //     轻微扭动，再慢慢消失；同时有 3～5 个；
 //   - 爆发日珥：每隔一段时间，有一个日珥加速升高、脱离太阳并散开（日冕物质抛射的开始）；
 //   - 耀斑：边缘附近一个小亮点短暂变亮。
-// 都放在太阳的"轮廓边缘"上（正对眼睛的那一圈），从哪个角度看都能看到。
+// 日珥和耀斑都"钉"在太阳表面的某个点上，跟着太阳自转、也跟着手里转动的太阳一起转；
+// 转到边缘时才看得到发亮的日珥（真实情况也是这样）。
 
 package io.github.xperia888.livingroom
 
@@ -73,20 +74,24 @@ class SunActivity(private val activity: AppSystemActivity) {
       }
 
   private class Prom(val entity: Entity, val tex: FadeTexture) {
-    var angle = 0f
+    /** 日珥在太阳表面的位置（太阳自身坐标系里的单位向量），会跟着太阳一起转 */
+    var local = Vector3(0f, 1f, 0f)
     var age = 0f
     var life = 1f
     var height = 0.08f
     var delay = 0f
     var eruptive = false
+    var limbFade = 0f
   }
 
   private val proms = mutableListOf<Prom>()
   private lateinit var flare: Entity
   private var flareT = -1f
-  private var flareAngle = 0f
+  private var flareLocal = Vector3(1f, 0f, 0f)
   private var nextFlare = 8f
   private var nextEruption = 12f
+  private var lastRot = Quaternion()
+  private var lastToViewer = Vector3(0f, 0f, -1f)
 
   private fun entity(uri: String, tex: FadeTexture): Entity {
     activity.registerMeshCreator(uri) { _: Entity ->
@@ -109,27 +114,42 @@ class SunActivity(private val activity: AppSystemActivity) {
     flare = entity("mesh://sun/flare", flareTex)
   }
 
+  /** 随机取一个"现在差不多在边缘附近"的表面点（世界方向），换算成太阳自身坐标。 */
+  private fun randomSurfacePoint(nearLimb: Boolean): Vector3 {
+    val v = lastToViewer
+    var a = UP.cross(v)
+    a = if (a.length() < 1e-3f) Vector3(1f, 0f, 0f) else a.normalize()
+    val b = v.cross(a).normalize()
+    val ang = rnd.nextFloat() * 2f * PI.toFloat()
+    // 与视线夹角：边缘附近（略偏向背面一点，这样随自转会慢慢转到边缘、升起来）
+    val tilt = if (nearLimb) (rnd.nextFloat() - 0.6f) * 0.5f else (rnd.nextFloat() - 0.5f) * 1.6f
+    val world = (a * cos(ang) + b * sin(ang)) * cos(tilt) + v * sin(tilt)
+    return (lastRot.inverse() * world.normalize()).normalize()
+  }
+
   private fun restart(p: Prom, first: Boolean = false) {
-    p.angle = rnd.nextFloat() * 2f * PI.toFloat()
+    p.local = randomSurfacePoint(nearLimb = true)
     p.age = 0f
     p.eruptive = false
-    p.life = 8f + rnd.nextFloat() * 8f
-    p.height = 0.05f + rnd.nextFloat() * 0.07f
+    p.life = 10f + rnd.nextFloat() * 10f
+    p.height = 0.04f + rnd.nextFloat() * 0.06f
     p.delay = if (first) rnd.nextFloat() * 5f else 1f + rnd.nextFloat() * 3f
   }
 
-  fun tick(dt: Float, center: Vector3, diameter: Float, head: Pose, visible: Boolean) {
-    val toSun = (center - head.t).let { if (it.length() < 1e-3f) Vector3(0f, 0f, 1f) else it.normalize() }
-    var right = UP.cross(toSun)
-    right = if (right.length() < 1e-3f) Vector3(1f, 0f, 0f) else right.normalize()
-    val up = toSun.cross(right).normalize()
+  /**
+   * @param rot 太阳现在的姿态（自转中，或抓在手里被转动时的姿态）；日珥钉在表面上，跟着一起转。
+   */
+  fun tick(dt: Float, center: Vector3, diameter: Float, rot: Quaternion, head: Pose, visible: Boolean) {
+    val toViewer = (head.t - center).let { if (it.length() < 1e-3f) Vector3(0f, 0f, -1f) else it.normalize() }
+    lastRot = rot
+    lastToViewer = toViewer
     val radius = diameter / 2f
 
     // 隔一段时间让一个正在显示的日珥变成"爆发日珥"
     if (visible) nextEruption -= dt
     if (nextEruption <= 0f) {
       nextEruption = 18f + rnd.nextFloat() * 14f
-      proms.filter { it.delay <= 0f && !it.eruptive && it.age < it.life * 0.6f }.randomOrNull(rnd)?.let {
+      proms.filter { it.delay <= 0f && !it.eruptive && it.limbFade > 0.5f && it.age < it.life * 0.6f }.randomOrNull(rnd)?.let {
         it.eruptive = true
         it.age = 0f
         it.life = 6f
@@ -166,33 +186,47 @@ class SunActivity(private val activity: AppSystemActivity) {
         h = diameter * p.height * (0.5f + 0.5f * (1f - (1f - u).pow(2f)))
         fade = sin(PI.toFloat() * u).pow(0.8f) * 0.9f
       }
-      val ang = p.angle + 0.02f * sin(p.age * 0.6f)
-      val dir = right * cos(ang) + up * sin(ang)
+      // 表面上的点跟着太阳转（自转 / 手里转动）
+      val dir = (rot * p.local).normalize()
+      // 只有转到边缘附近时才看得到亮的日珥（正对着我们时它是暗色细丝，几乎看不见；背面被太阳挡住）
+      val facing = dir.dot(toViewer)
+      p.limbFade = (1f - ((abs(facing + 0.08f) - 0.22f) / 0.25f).coerceIn(0f, 1f))
+      val f = fade * p.limbFade
+      if (f < 0.01f) {
+        p.entity.setComponent(Visible(false))
+        p.tex.setFade(0f)
+        continue
+      }
+      // 面片竖在表面上（向上 = 表面法线），尽量正对眼睛
+      var fwd = toViewer * -1f - dir * (-facing)
+      fwd = if (fwd.length() < 1e-3f) Vector3(0f, 0f, 1f) else fwd.normalize()
       val w = h * 1.3f
-      // 拱环底边贴着太阳边缘（稍微往里一点，看起来是从表面长出来的）
-      val pos = center + dir * (radius * 0.985f + h / 2f + lift) - toSun * (radius * 0.05f)
+      val pos = center + dir * (radius * 0.975f + h / 2f + lift)
       p.entity.setComponent(Visible(true))
-      p.entity.setComponent(Transform(Pose(pos, Quaternion.lookRotation(toSun, dir))))
+      p.entity.setComponent(Transform(Pose(pos, Quaternion.lookRotation(fwd, dir))))
       p.entity.setComponent(Scale(Vector3(w, h, 1f)))
-      p.tex.setFade(fade)
+      p.tex.setFade(f)
     }
 
-    // 耀斑：边缘附近的小亮点，1 秒内亮起又暗下
+    // 耀斑：太阳表面一个小亮点，1 秒内亮起又暗下（钉在表面上，跟着转）
     if (visible) nextFlare -= dt
     if (flareT < 0f && nextFlare <= 0f && visible) {
       flareT = 0f
       nextFlare = 12f + rnd.nextFloat() * 12f
-      flareAngle = rnd.nextFloat() * 2f * PI.toFloat()
+      flareLocal = randomSurfacePoint(nearLimb = false)
+      // 保证在朝向我们的半球
+      if ((rot * flareLocal).dot(toViewer) < 0.1f) flareLocal = (rot.inverse() * ((rot * flareLocal) * -1f)).normalize()
       flare.setComponent(Visible(true))
     }
     if (flareT >= 0f) {
       flareT += dt
-      val d = right * cos(flareAngle) + up * sin(flareAngle)
-      val pos = center + d * radius * 0.9f - toSun * (radius * 0.45f)
-      flare.setComponent(Transform(Pose(pos, Quaternion.lookRotation(toSun, UP))))
-      flare.setComponent(Scale(Vector3(diameter * 0.09f)))
+      val d = (rot * flareLocal).normalize()
+      val pos = center + d * (radius * 1.01f)
+      flare.setComponent(Transform(Pose(pos, Quaternion.lookRotation(toViewer * -1f, UP))))
+      flare.setComponent(Scale(Vector3(diameter * 0.07f)))
       val tf = flareT / 1.2f
-      flareTex.setFade(if (tf < 0.15f) tf / 0.15f else (1f - (tf - 0.15f) / 0.85f).coerceAtLeast(0f))
+      val vis = (d.dot(toViewer) / 0.15f).coerceIn(0f, 1f)
+      flareTex.setFade(vis * (if (tf < 0.15f) tf / 0.15f else (1f - (tf - 0.15f) / 0.85f).coerceAtLeast(0f)))
       if (flareT > 1.2f || !visible) {
         flareT = -1f
         flareTex.setFade(0f)

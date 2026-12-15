@@ -153,6 +153,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 抓在手里时的姿态（停止自转，由手势或摇杆转动） */
     var inspectRot = Quaternion()
     var cloudHeldDeg = 0f
+    /** 当前显示的姿态（自转 / 手里转动 / 飞回途中） */
+    var curRot = Quaternion()
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -396,7 +398,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.cloudFlow?.tick(dt, run, b.held)
       b.ringFlow?.tick(dt, run)
     }
-    sunActivity.tick(dt, sun.pos, sun.diameter, head, !hidden)
+    sunActivity.tick(dt, sun.pos, sun.diameter, sun.curRot, head, !hidden)
     logGrabDebug(dt)
     updateLabels(head, dt)
     updateMessage(head, dt)
@@ -647,6 +649,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         if (b.cardTimer > 0f) b.cardTimer -= dt
       }
       b.held = heldNow
+      b.curRot = rot
 
       b.ring?.let { ring ->
         // 光环始终在星球赤道面上；环自己的公转由 RingFlow 的贴图表现，不跟着星球自转

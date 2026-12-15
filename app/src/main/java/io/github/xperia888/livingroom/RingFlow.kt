@@ -3,7 +3,7 @@
 //   - 环由无数冰块和岩石组成，各自绕土星公转，内圈比外圈快（开普勒定律：角速度 ∝ 半径^-1.5）。
 //     用一层沿圆周拉长的明暗"团块"纹理表现，内圈团块明显跑得比外圈快；
 //   - B 环上的"辐条"：卡西尼号拍到的径向暗纹，随土星磁场一起转，会慢慢出现、消失；
-//   - 冰块反射阳光的闪烁：几十个很小的亮点随所在轨道公转，偶尔轻轻一闪。
+//   - 不再画"闪烁亮点"：真实的环在远处看不到单个冰块闪光，只有细腻的明暗纹理在流动。
 // 做法同 FlowTexture：后台线程算像素，主线程上传。
 
 package io.github.xperia888.livingroom
@@ -33,11 +33,9 @@ class RingFlow(base: Bitmap) {
   companion object {
     private const val TAG = "LivingRoomSolar"
     private const val SIZE = 512
-    private const val PERIOD = 10f
-    private const val FPS = 8f
+    private const val FPS = 12f
     private const val NT = 1024 // 团块纹理：圆周方向格数
     private const val NR = 96 // 团块纹理：半径方向格数
-    private const val SPARKLES = 70
 
     /** 内边缘每秒转过的角度（弧度）：约 30 秒一圈 */
     private const val OMEGA_INNER = (2 * PI / 30.0).toFloat()
@@ -61,10 +59,6 @@ class RingFlow(base: Bitmap) {
   private val inB = BooleanArray(n)
   private val clumps = IntArray(NT * NR)
 
-  private val spR = FloatArray(SPARKLES)
-  private val spT0 = FloatArray(SPARKLES)
-  private val spPhase = FloatArray(SPARKLES)
-  private val spFreq = FloatArray(SPARKLES)
 
   private val buffers = arrayOf(newBuffer(), newBuffer())
   private var next = 0
@@ -109,17 +103,6 @@ class RingFlow(base: Bitmap) {
       }
       val v = sampleWrap(coarse, NT / 32) * 0.65f + sampleWrap(fine, NT / 8) * 0.35f
       clumps[ri * NT + ti] = (v * 255).toInt()
-    }
-    // 闪烁的亮点：随机分布在环上（避开卡西尼缝）
-    for (k in 0 until SPARKLES) {
-      var r: Float
-      do {
-        r = Textures.RING_INNER + 0.05f + rnd.nextFloat() * (Textures.RING_OUTER - Textures.RING_INNER - 0.1f)
-      } while (r > Textures.RING_CASSINI_IN - 0.02f && r < Textures.RING_CASSINI_OUT + 0.02f)
-      spR[k] = r
-      spT0[k] = rnd.nextFloat() * 2f * PI.toFloat()
-      spPhase[k] = rnd.nextFloat() * 6.28f
-      spFreq[k] = 1.5f + rnd.nextFloat() * 3.5f
     }
   }
 
@@ -167,16 +150,11 @@ class RingFlow(base: Bitmap) {
 
   private fun render(t: Float, out: ByteBuffer) {
     val ints = out.asIntBuffer()
-    val pa = (t / PERIOD) % 1f
-    val pb = (pa + 0.5f) % 1f
-    val wa = ((1f - abs(2f * pa - 1f)) * 256f).toInt().coerceIn(0, 256)
-    val wb = 256 - wa
-    val ta = (pa - 0.5f) * PERIOD
-    val tb = (pb - 0.5f) * PERIOD
     val toBin = NT / (2f * PI.toFloat())
+    val twoPi = 2f * PI.toFloat()
 
     // 辐条：随磁场整体转动（约 40 秒一圈），强度慢慢起伏
-    val spokeRot = t * (2f * PI.toFloat() / 40f)
+    val spokeRot = t * (twoPi / 40f)
     val spokeStrength = 0.5f + 0.5f * sin(t * 0.35f)
     val spokeAngles = floatArrayOf(0.3f, 1.1f, 1.35f, 2.6f, 4.0f, 5.2f)
 
@@ -189,25 +167,24 @@ class RingFlow(base: Bitmap) {
           row[x] = src[i]
           continue
         }
-        val th = theta[i]
-        val om = omega[i]
+        // 每一圈按自己的角速度连续转动（内圈快、外圈慢），不做相位混合，所以能看到环一直在转
         val rb = rIdx[i] * NT
-        // 两个相位的团块纹理（各自按本圈的角速度转过去），交替混合
-        var ia = ((th - om * ta) * toBin).toInt() % NT
-        if (ia < 0) ia += NT
-        var ib = ((th - om * tb) * toBin).toInt() % NT
-        if (ib < 0) ib += NT
-        val cl = (clumps[rb + ia] * wa + clumps[rb + ib] * wb) ushr 8
-        // 亮度 0.8～1.2 倍
-        var f = 205 + (cl * 100 ushr 8)
+        var ph = ((theta[i] - omega[i] * t) % twoPi) * toBin
+        if (ph < 0f) ph += NT
+        val i0 = ph.toInt() % NT
+        val i1 = (i0 + 1) % NT
+        val w1 = ((ph - ph.toInt()) * 256f).toInt()
+        val cl = (clumps[rb + i0] * (256 - w1) + clumps[rb + i1] * w1) ushr 8
+        // 亮度只在 0.9～1.1 倍之间变化：细腻的明暗纹理慢慢流过，而不是一块块的斑
+        var f = 230 + (cl * 52 ushr 8)
         if (inB[i] && spokeStrength > 0.05f) {
           var sp = 0f
-          for (a in spokeAngles) {
-            var d = th - (a + spokeRot)
-            d -= (2f * PI.toFloat()) * Math.round(d / (2f * PI.toFloat()))
+          for (sa in spokeAngles) {
+            var d = theta[i] - (sa + spokeRot)
+            d -= twoPi * Math.round(d / twoPi)
             sp += exp(-(d * d) / 0.006f)
           }
-          f = (f * (1f - min(0.35f, sp * 0.35f * spokeStrength))).toInt()
+          f = (f * (1f - min(0.22f, sp * 0.22f * spokeStrength))).toInt()
         }
         val c = src[i]
         val r = min(255, ((c and 255) * f) ushr 8)
@@ -217,32 +194,6 @@ class RingFlow(base: Bitmap) {
       }
       ints.position(base)
       ints.put(row)
-    }
-
-    // 闪烁的冰块：亮白小点，随各自轨道公转
-    val half = SIZE / 2f
-    for (k in 0 until SPARKLES) {
-      val tw = sin(spPhase[k] + spFreq[k] * t)
-      if (tw < 0.93f) continue
-      // 很短、很弱的一闪
-      val amt = ((tw - 0.93f) / 0.07f).pow(2f) * 0.55f
-      val ang = spT0[k] + OMEGA_INNER * (spR[k] / Textures.RING_INNER).pow(-1.5f) * t
-      val rr = spR[k] / Textures.RING_OUTER * half
-      val cx = (half + cos(ang) * rr).toInt()
-      val cy = (half + sin(ang) * rr).toInt()
-      for (oy in 0..0) for (ox in 0..0) {
-        val px = cx + ox
-        val py = cy + oy
-        if (px !in 0 until SIZE || py !in 0 until SIZE) continue
-        val idx = py * SIZE + px
-        val add = (255 * amt * (if (ox == 0 && oy == 0) 1f else 0.55f)).toInt()
-        val c = ints.get(idx)
-        val r = min(255, (c and 255) + add)
-        val g = min(255, ((c shr 8) and 255) + add)
-        val b = min(255, ((c shr 16) and 255) + add)
-        val a = max(c ushr 24, min(255, add))
-        ints.put(idx, (a shl 24) or (b shl 16) or (g shl 8) or r)
-      }
     }
     out.rewind()
   }

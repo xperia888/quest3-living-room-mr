@@ -47,11 +47,11 @@ class FlowTexture(
   companion object {
     private const val TAG = "LivingRoomSolar"
     private const val PERIOD = 10f
-    /** 平时每秒更新 4 次就够顺滑（每次只移动不到 1 个像素）；被抓起放大时每秒 12 次 */
-    private const val FPS_IDLE = 4f
-    private const val FPS_FOCUS = 12f
+    /** 平时每秒更新 8 次（带小数插值，每次只移动零点几个像素，看起来很顺滑）；被抓起放大时 15 次 */
+    private const val FPS_IDLE = 8f
+    private const val FPS_FOCUS = 15f
     private val executor =
-        Executors.newSingleThreadExecutor { r ->
+        Executors.newFixedThreadPool(2) { r ->
           Thread(r, "planet-flow").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
@@ -97,6 +97,13 @@ class FlowTexture(
   private var time = 0f
   var texture: SceneTexture? = null
     private set
+
+  /** 太阳黑子：每个像素属于哪一群（-1 = 没有）、黑子深度、光斑亮度（0..255） */
+  private var spotGroup: IntArray? = null
+  private var spotDepth: IntArray? = null
+  private var facula: IntArray? = null
+  private val groupPhase = FloatArray(5) { it * 1.7f }
+  private val groupRate = FloatArray(5) { 0.05f + it * 0.013f }
 
   /** 海洋遮罩和两层可横向无缝平铺的波纹噪声（0..255） */
   private var oceanMask: BooleanArray? = null
@@ -145,9 +152,70 @@ class FlowTexture(
         mask[i] = b > r + 15 && b + 8 >= g
       }
       oceanMask = mask
+      if (boil) makeSunspots()
       noise1 = if (boil || cloudAlpha) tileNoise(48, 24, 3, 11) else tileNoise(24, 12, 3, 11)
       noise2 = if (boil) tileNoise(80, 40, 2, 37) else tileNoise(40, 20, 3, 37)
     }
+  }
+
+  /**
+   * 太阳黑子群：集中在南北纬 8°～30° 的"活动带"，每群几个黑子（中间深色的本影 + 外圈的半影），
+   * 周围一圈稍亮的光斑。各群会慢慢长大、消退（真实的黑子群寿命几天到几个月）。
+   */
+  private fun makeSunspots() {
+    val n = width * height
+    val group = IntArray(n) { -1 }
+    val depth = IntArray(n)
+    val fac = IntArray(n)
+    val rnd = java.util.Random(3)
+    for (g in 0 until 5) {
+      val lat = (if (rnd.nextBoolean()) 1 else -1) * (8f + rnd.nextFloat() * 22f) * (PI.toFloat() / 180f)
+      val lon = rnd.nextFloat() * 2f * PI.toFloat()
+      val spots = 2 + rnd.nextInt(4)
+      for (k in 0 until spots) {
+        val sl = lat + (rnd.nextFloat() - 0.5f) * 0.06f
+        val so = lon + (rnd.nextFloat() - 0.5f) * 0.25f
+        val umbra = (0.6f + rnd.nextFloat() * 1.4f) * (PI.toFloat() / 180f)
+        val pen = umbra * 2.2f
+        val cy = ((0.5f - sl / PI.toFloat()) * height).toInt()
+        val ry = (pen * 3.5f / PI.toFloat() * height).toInt() + 2
+        val rx = (pen * 3.5f / (2f * PI.toFloat()) * width / cos(sl)).toInt() + 2
+        val cx = (so / (2f * PI.toFloat()) * width).toInt()
+        for (y in (cy - ry)..(cy + ry)) {
+          if (y !in 0 until height) continue
+          val la = (0.5f - (y + 0.5f) / height) * PI.toFloat()
+          for (xx in (cx - rx)..(cx + rx)) {
+            val x = Math.floorMod(xx, width)
+            val lo = (x + 0.5f) / width * 2f * PI.toFloat()
+            var dl = lo - so
+            if (dl > PI) dl -= 2f * PI.toFloat()
+            if (dl < -PI) dl += 2f * PI.toFloat()
+            val d = sqrt((dl * cos(la)).let { it * it } + (la - sl).let { it * it })
+            val i = y * width + x
+            val dep =
+                when {
+                  d < umbra -> 190
+                  d < pen -> (95 * (1f - ((d - umbra) / (pen - umbra)).pow(3f))).toInt().coerceAtLeast(40)
+                  else -> 0
+                }
+            if (dep > depth[i]) {
+              depth[i] = dep
+              group[i] = g
+            }
+            if (d in pen..(pen * 3.5f)) {
+              val f = (28 * sin(PI.toFloat() * (d - pen) / (pen * 2.5f))).toInt()
+              if (f > fac[i]) {
+                fac[i] = f
+                if (group[i] < 0) group[i] = g
+              }
+            }
+          }
+        }
+      }
+    }
+    spotGroup = group
+    spotDepth = depth
+    facula = fac
   }
 
   /** 横向可无缝平铺的分形值噪声。cellsX/cellsY = 最粗一层的格子数。 */
@@ -194,6 +262,8 @@ class FlowTexture(
     val n1 = noise1!!
     val n2 = noise2!!
     val row = IntArray(width)
+    // 黑子群强度（0..256）：各群以不同速度慢慢长大、消退
+    val gw = IntArray(5) { g -> ((0.55f + 0.45f * sin(groupPhase[g] + t * groupRate[g])) * 256f).toInt() }
     // 云层用：两个错开半个周期的相位（同 render()），平移量带小数，取样时左右两个像素插值，避免锯齿和撕裂
     val pa = (t / PERIOD) % 1f
     val pb = (pa + 0.5f) % 1f
@@ -233,7 +303,14 @@ class FlowTexture(
             if (++jb == width) jb = 0
             continue
           }
-          val f = if (boil) 215 + (n * 85 ushr 8) else 205 + (n * 100 ushr 8) // 亮度起伏
+          var f = if (boil) 215 + (n * 85 ushr 8) else 205 + (n * 100 ushr 8) // 亮度起伏
+          if (boil) {
+            val g = spotGroup!![base + x]
+            if (g >= 0) {
+              val w = gw[g]
+              f = f * (256 - ((spotDepth!![base + x] * w) ushr 8)) / 256 + ((facula!![base + x] * w) ushr 8)
+            }
+          }
           val glint = if (boil) 0 else if (n > 170) (n - 170) * 2 else 0
           val r = min(255, ((c and 255) * f ushr 8) + glint)
           val g = min(255, (((c shr 8) and 255) * f ushr 8) + glint)
@@ -311,11 +388,19 @@ class FlowTexture(
     val sy1 = if (s != null) ((s.cy + s.ry) * height).toInt() + 1 else Int.MIN_VALUE
     for (y in 0 until height) {
       val base = y * width
-      // 快速路径：整行平移 + 整数混合（每像素十来次整数运算）
-      var ia = Math.floorMod(-(rowSpeed[y] * ta * width).toInt(), width)
-      var ib = Math.floorMod(-(rowSpeed[y] * tb * width).toInt(), width)
+      // 整行平移（带小数，左右两个像素插值，移动很顺滑）+ 两个相位整数混合
+      val shA = rowSpeed[y] * ta * width
+      val shB = rowSpeed[y] * tb * width
+      val fA = ((shA - floor(shA)) * 256f).toInt()
+      val fB = ((shB - floor(shB)) * 256f).toInt()
+      var ia = Math.floorMod(-floor(shA).toInt() - 1, width)
+      var ib = Math.floorMod(-floor(shB).toInt() - 1, width)
       for (x in 0 until width) {
-        row[x] = blend(src[base + ia], src[base + ib], wa, wb)
+        val ia1 = if (ia + 1 == width) 0 else ia + 1
+        val ib1 = if (ib + 1 == width) 0 else ib + 1
+        val sa = blend(src[base + ia1], src[base + ia], 256 - fA, fA)
+        val sb = blend(src[base + ib1], src[base + ib], 256 - fB, fB)
+        row[x] = blend(sa, sb, wa, wb)
         if (++ia == width) ia = 0
         if (++ib == width) ib = 0
       }

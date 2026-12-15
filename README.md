@@ -10,9 +10,8 @@
 
 | 步骤 | 内容 | 文档 | 状态 |
 |---|---|---|---|
-| 1 | Windows 开发环境搭建 + Hello MR（透视 + 手势抓方块） | [docs/01-setup-windows-hello-mr.md](docs/01-setup-windows-hello-mr.md) | 进行中 |
-| 2 | 太阳系铺在客厅地板上：MRUK 找空地、避开家具，太阳 + 8 颗行星公转 | — | 待开始 |
-| 3 | 手势抓起行星放大，显示中英文名称和小知识；休息提醒 | — | 待开始 |
+| 1 | Windows 开发环境搭建（开发者模式、Unity、Meta 工具） | [docs/01-setup-windows.md](docs/01-setup-windows.md) | 待你完成 |
+| 2–3 | 太阳系主体：MRUK 找空地避开家具，太阳 + 8 颗行星公转；手势抓起放大，中英文名称和小知识；休息提醒 | [docs/02-solar-system-setup.md](docs/02-solar-system-setup.md) | 代码已完成，待在 Unity 里搭建场景 |
 | 4 | 打包上真机、和孩子试玩调整；整理素材授权清单 | — | 待开始 |
 
 MVP 之后：恐龙模式、问答闯关与徽章、中英语音朗读。
@@ -22,8 +21,9 @@ MVP 之后：恐龙模式、问答闯关与徽章、中英语音朗读。
 ```
 quest3-living-room-mr/
 ├── docs/              # 每一步的图文指南
-├── LivingRoomMR/      # Unity 项目（第 1 步中用 MVDH 创建）
+├── LivingRoomMR/      # Unity 项目
 │   └── Assets/_Project/   # 我们自己写的场景、脚本、素材都放这里，和 SDK 文件分开
+│       └── Scripts/SolarSystem/  # 太阳系模式的全部代码
 ├── CREDITS.md         # 3D 模型、贴图、音频的来源和授权
 ├── .gitignore         # 排除 Unity 自动生成的大文件夹
 └── .gitattributes     # 模型 / 贴图 / 音频走 Git LFS

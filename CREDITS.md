@@ -17,11 +17,18 @@
 
 | 素材 | 用在哪里 | 作者 / 来源 | 链接 | 授权 | 修改说明 |
 |---|---|---|---|---|---|
-| （暂无） | | | | | |
+| 行星、太阳、土星环贴图 | 太阳系 | 本项目代码程序化生成（ProceduralTextures.cs） | — | 自有 | 无第三方素材 |
+| Noto Sans SC 字体 | 所有中文文字 | Google / Adobe（思源黑体） | https://fonts.google.com/noto/specimen/Noto+Sans+SC | SIL Open Font License 1.1 | 未修改 |
 
 <!-- 示例：
 | 木星贴图 | 太阳系 / 木星 | 作者名 / 网站名 | https://... | CC BY 4.0 | 缩小到 2048×1024 |
 -->
+
+## 科学数据
+
+| 内容 | 来源 |
+|---|---|
+| 行星半径、轨道距离、公转/自转周期、自转轴倾角 | [NASA Planetary Fact Sheet](https://nssdc.gsfc.nasa.gov/planetary/factsheet/) |
 
 ## 软件与 SDK
 

@@ -36,6 +36,8 @@ class FlowTexture(
     private val swirl: Swirl? = null,
     /** true = 地球：只让海洋流动（波光粼粼的洋流纹理随洋流漂移），陆地不动 */
     private val ocean: Boolean = false,
+    /** true = 太阳：整个表面像沸腾一样明暗起伏（对流），不做横向平移，避免"撕裂" */
+    private val boil: Boolean = false,
 ) {
   /** 旋转的风暴（大红斑）。坐标以贴图宽高为单位（0..1）。 */
   class Swirl(val cx: Float, val cy: Float, val rx: Float, val ry: Float, val degPerSec: Float)
@@ -127,9 +129,13 @@ class FlowTexture(
         }
     for (y in 0 until height) rowSpeed[y] -= ref
 
-    if (ocean) {
+    if (ocean || boil) {
       val mask = BooleanArray(width * height)
       for (i in src.indices) {
+        if (boil) {
+          mask[i] = true
+          continue
+        }
         val c = src[i]
         val r = c and 255
         val g = (c shr 8) and 255
@@ -137,8 +143,8 @@ class FlowTexture(
         mask[i] = b > r + 15 && b + 8 >= g
       }
       oceanMask = mask
-      noise1 = tileNoise(24, 12, 3, 11)
-      noise2 = tileNoise(40, 20, 3, 37)
+      noise1 = if (boil) tileNoise(48, 24, 3, 11) else tileNoise(24, 12, 3, 11)
+      noise2 = if (boil) tileNoise(80, 40, 2, 37) else tileNoise(40, 20, 3, 37)
     }
   }
 
@@ -196,8 +202,8 @@ class FlowTexture(
           row[x] = c
         } else {
           val n = (n1[base + i1] + n2[base + i2]) ushr 1
-          val f = 205 + (n * 100 ushr 8) // 约 0.8 ～ 1.2 倍亮度
-          val glint = if (n > 170) (n - 170) * 2 else 0
+          val f = if (boil) 215 + (n * 85 ushr 8) else 205 + (n * 100 ushr 8) // 亮度起伏
+          val glint = if (boil) 0 else if (n > 170) (n - 170) * 2 else 0
           val r = min(255, ((c and 255) * f ushr 8) + glint)
           val g = min(255, (((c shr 8) and 255) * f ushr 8) + glint)
           val b = min(255, (((c shr 16) and 255) * f ushr 8) + glint)
@@ -257,7 +263,7 @@ class FlowTexture(
   }
 
   private fun render(t: Float, out: ByteBuffer) {
-    if (ocean) return renderOcean(t, out)
+    if (ocean || boil) return renderOcean(t, out)
     val ints = out.asIntBuffer()
     // 两个错开半个周期的相位，权重呈三角形，交替接力
     val pa = (t / PERIOD) % 1f
@@ -342,7 +348,7 @@ object FlowProfiles {
         // 金星：云层超级自转，赤道快、两极慢，看起来像一个流动的"Y"字
         "venus" -> { lat -> 0.007f * cos(lat) }
         // 太阳：较差自转，赤道比两极转得快
-        "sun" -> { lat -> 0.005f * (1f - sin(lat) * sin(lat)) }
+        "sun" -> { lat -> 0.004f * (1f - sin(lat) * sin(lat)) }
         else -> null
       }
 

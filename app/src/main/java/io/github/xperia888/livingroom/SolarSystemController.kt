@@ -2,7 +2,8 @@
 // 作用：太阳系的全部"玩法"逻辑，每帧由 MainActivity.onSceneTick() 调用：
 //   - 创建太阳、8 大行星、土星环、名牌、轨道线、知识卡片、提示牌；
 //   - 行星公转 + 自转（带真实的自转轴倾角）；
-//   - 用手抓起行星：行星在手指上方弹出放大，从星球中部横向散开同色冲击波，
+//   - 用手抓起行星（远处的也会自动飞到手上）：行星在手指上方弹出放大、停止自转，
+//     用另一只手拨动或用摇杆转动它，从星球中部横向散开同色冲击波，
 //     头顶出现中英文知识卡片；松手后行星沿弧线飞回轨道；
 //   - 动态效果：太阳光晕脉动、大气辉光、各纬度云带流动（FlowTexture.kt）、木星大红斑旋转、地球云层流动；
 //   - 太阳系跟随孩子，始终在正前方腰部高度；
@@ -15,6 +16,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.util.Log
 import com.meta.spatial.core.Entity
+import com.meta.spatial.core.Query
 import com.meta.spatial.core.Pose
 import com.meta.spatial.core.Quaternion
 import com.meta.spatial.core.Vector3
@@ -22,11 +24,14 @@ import com.meta.spatial.isdk.IsdkGrabState
 import com.meta.spatial.isdk.IsdkGrabbable
 import com.meta.spatial.isdk.IsdkSphereCollider
 import com.meta.spatial.runtime.AlphaMode
+import com.meta.spatial.runtime.ButtonBits
 import com.meta.spatial.runtime.MaterialSidedness
 import com.meta.spatial.runtime.SceneMaterial
 import com.meta.spatial.runtime.SceneMesh
 import com.meta.spatial.runtime.SceneTexture
 import com.meta.spatial.toolkit.AppSystemActivity
+import com.meta.spatial.toolkit.AvatarBody
+import com.meta.spatial.toolkit.Controller
 import com.meta.spatial.toolkit.Grabbable
 import com.meta.spatial.toolkit.GrabbableType
 import com.meta.spatial.toolkit.Mesh
@@ -149,6 +154,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var returnFrom = Vector3(0f)
     var cardTimer = 0f
     var lastGrabTime = 0L
+    /** 抓在手里时的姿态（停止自转，由手势或摇杆转动） */
+    var inspectRot = Quaternion()
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -195,7 +202,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       FlowProfiles.forBody(b.id)?.let { profile ->
         val big = b.id == "jupiter"
         val swirl = if (big) FlowTexture.findRedSpot(bmp) else null
-        body.flow = FlowTexture(bmp, if (big) 1024 else 512, if (big) 512 else 256, profile, swirl)
+        body.flow = FlowTexture(bmp, if (big) 1024 else 512, if (big) 512 else 256, profile, swirl, boil = b.isSun)
       }
       val surfaceUri = "mesh://body/${b.id}"
       activity.registerMeshCreator(surfaceUri) { _: Entity ->
@@ -441,26 +448,145 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     return Vector3(center.x + cos(b.angle) * r, center.y, center.z - sin(b.angle) * r)
   }
 
+  // ---------------------------------------------------------------- 双手 / 手柄
+
+  private var avatar: AvatarBody? = null
+
+  private fun avatarBody(): AvatarBody? {
+    avatar?.let { return it }
+    avatar =
+        try {
+          Query.where { has(AvatarBody.id) }
+              .eval()
+              .filter { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
+              .firstOrNull()
+              ?.getComponent<AvatarBody>()
+        } catch (t: Throwable) {
+          null
+        }
+    return avatar
+  }
+
+  private fun handEntities(): List<Entity> {
+    val body = avatarBody() ?: return emptyList()
+    return listOf(body.leftHand, body.rightHand).filter { it.hasComponent<Transform>() }
+  }
+
+  private fun handPos(e: Entity): Vector3 = e.getComponent<Transform>().transform.t
+
+  /** 上一帧"空着的手"的位置，用来算拨动的速度 */
+  private var lastFreeHand: Vector3? = null
+
+  /** 被抓星球的转动速度（度/秒），松开拨动后会慢慢停下 */
+  private var yawVel = 0f
+  private var pitchVel = 0f
+
+  /**
+   * 抓着星球时转动它：
+   *   - 手势：用另一只手在星球旁边左右/上下拨动，像拨地球仪一样；
+   *   - 手柄：任意摇杆左右 = 左右转，上下 = 前后翻。
+   */
+  private fun rotateInspected(b: Body, head: Pose, holdingHand: Entity?, dt: Float) {
+    val fwd = (b.pos - head.t).let { if (it.length() < 1e-3f) RoomPlacement.flatForward(head) else it.normalize() }
+    val right = UP.cross(fwd).let { if (it.length() < 1e-3f) Vector3(1f, 0f, 0f) else it.normalize() }
+
+    // 手势拨动
+    val free = handEntities().firstOrNull { it != holdingHand }
+    var swiped = false
+    if (free != null) {
+      val p = handPos(free)
+      val prev = lastFreeHand
+      val reach = b.diameter / 2f + 0.15f
+      if (prev != null && p.distanceTo(b.pos) < reach && dt > 0f) {
+        val d = p - prev
+        val r = max(0.05f, b.diameter / 2f)
+        // 手往右拨 → 星球表面跟着往右转（绕竖直轴）；往上拨 → 向后翻
+        yawVel = -(d.dot(right) / r) * 57.3f / dt * 0.9f
+        pitchVel = -(d.dot(UP) / r) * 57.3f / dt * 0.9f
+        swiped = true
+      }
+      lastFreeHand = p
+    } else {
+      lastFreeHand = null
+    }
+
+    // 手柄摇杆
+    var stickYaw = 0f
+    var stickPitch = 0f
+    avatarBody()?.let { ab ->
+      for (h in listOf(ab.leftHand, ab.rightHand)) {
+        if (!h.hasComponent<Controller>()) continue
+        val c = h.getComponent<Controller>()
+        if (!c.isActive) continue
+        val st = c.buttonState
+        if (st and (ButtonBits.ButtonThumbLL or ButtonBits.ButtonThumbRL) != 0) stickYaw -= 1f
+        if (st and (ButtonBits.ButtonThumbLR or ButtonBits.ButtonThumbRR) != 0) stickYaw += 1f
+        if (st and (ButtonBits.ButtonThumbLU or ButtonBits.ButtonThumbRU) != 0) stickPitch -= 1f
+        if (st and (ButtonBits.ButtonThumbLD or ButtonBits.ButtonThumbRD) != 0) stickPitch += 1f
+      }
+    }
+    if (stickYaw != 0f || stickPitch != 0f) {
+      yawVel = -stickYaw * 120f
+      pitchVel = stickPitch * 120f
+    } else if (!swiped) {
+      // 惯性：慢慢停下
+      val k = exp(-2.5f * dt)
+      yawVel *= k
+      pitchVel *= k
+    }
+    yawVel = yawVel.coerceIn(-720f, 720f)
+    pitchVel = pitchVel.coerceIn(-720f, 720f)
+    if (abs(yawVel) > 0.01f || abs(pitchVel) > 0.01f) {
+      b.inspectRot =
+          (Quaternion.fromAxisAngle(UP, yawVel * dt) * Quaternion.fromAxisAngle(right, pitchVel * dt) * b.inspectRot).normalize()
+    }
+  }
+
   private fun updateBodies(head: Pose, dt: Float, frozen: Boolean) {
     for (b in bodies) {
       val heldNow = isHeld(b)
       b.hovered = isHovered(b)
       if (!frozen) {
         if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
-        // 自转不停，看起来一直在"活动"
-        b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
-        b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.7f)) % 360f
+        // 自转不停，看起来一直在"活动"；被抓着时停止自转，由手来转
+        if (!heldNow) {
+          b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
+          b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.7f)) % 360f
+        }
       }
-      val rot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
+      val orbitRot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
+      var rot = orbitRot
+      var cloudRot = b.tilt * Quaternion(0f, b.cloudDeg, 0f)
 
       if (heldNow) {
-        if (!b.held) onGrabStart(b)
-        // 被抓的物体跟着手走
-        val hand = b.entity.getComponent<Transform>().transform.t
+        if (!b.held) {
+          onGrabStart(b)
+          b.inspectRot = orbitRot
+          yawVel = 0f
+          pitchVel = 0f
+          lastFreeHand = null
+        }
+        // 被抓的物体跟着手（或远距离抓取的射线）走
+        val handle = b.entity.getComponent<Transform>().transform.t
+        // 找到正在抓的那只手：离被抓物体最近的手；远距离抓取时也用这只手，星球会自动飞到手上
+        val hands = handEntities()
+        val holding = hands.minByOrNull { handPos(it).distanceTo(handle) }
+        val anchor =
+            holding?.let { handPos(it) }
+                ?: run {
+                  // 拿不到手的位置时：把距离限制在手臂长度以内
+                  val v = handle - head.t
+                  val len = v.length()
+                  if (len > 0.55f) head.t + v * (0.55f / len) else handle
+                }
         b.popT = min(1f, b.popT + dt / POP_SECONDS)
         b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT))
-        // 放大版星球浮在手指正上方
-        b.pos = hand + UP * (b.diameter / 2f + 0.03f)
+        // 放大版星球浮在手指正上方；从远处抓时快速飞过来
+        val target = anchor + UP * (b.diameter / 2f + 0.04f)
+        b.pos = b.pos.lerp(target, 1f - exp(-14f * dt))
+        rotateInspected(b, head, holding, dt)
+        rot = b.inspectRot
+        cloudRot = b.inspectRot
         b.inspect.setComponent(Transform(Pose(b.pos, rot)))
         b.inspect.setComponent(Scale(Vector3(b.diameter)))
       } else {
@@ -472,6 +598,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
               val t = smooth(b.returnT.coerceAtMost(1f))
               val arc = sin(PI.toFloat() * t) * 0.15f
               val p = b.returnFrom.lerp(target, t) + UP * arc
+              // 飞回去的路上，姿态从手里的角度慢慢转回自转姿态
+              rot = b.inspectRot.slerp(orbitRot, t)
+              cloudRot = rot
               if (b.returnT >= 1f) b.returnT = -1f
               p
             } else {
@@ -486,11 +615,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.held = heldNow
 
       b.ring?.let { ring ->
-        ring.setComponent(Transform(Pose(b.pos, b.tilt * Quaternion(-90f, 0f, 0f))))
+        // 光环始终在星球赤道面上
+        ring.setComponent(Transform(Pose(b.pos, rot * Quaternion(-90f, 0f, 0f))))
         ring.setComponent(Scale(Vector3(b.diameter)))
       }
       b.clouds?.let { c ->
-        c.setComponent(Transform(Pose(b.pos, b.tilt * Quaternion(0f, b.cloudDeg, 0f))))
+        c.setComponent(Transform(Pose(b.pos, cloudRot)))
         c.setComponent(Scale(Vector3(b.diameter * 1.015f)))
       }
     }

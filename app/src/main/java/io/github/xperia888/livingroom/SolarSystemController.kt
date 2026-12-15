@@ -191,6 +191,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val body = Body(layouts[i])
       val bmp = PlanetTextures.surface(activity, b, i + 1)
       body.swatch = PlanetTextures.swatch(bmp)
+      if (b.id == "earth") body.flow = FlowTexture(bmp, 1024, 512, FlowProfiles.earthOcean, ocean = true)
       FlowProfiles.forBody(b.id)?.let { profile ->
         val big = b.id == "jupiter"
         val swirl = if (big) FlowTexture.findRedSpot(bmp) else null
@@ -448,7 +449,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
         // 自转不停，看起来一直在"活动"
         b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
-        b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.8f)) % 360f
+        b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.7f)) % 360f
       }
       val rot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
 

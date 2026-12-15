@@ -22,6 +22,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -33,6 +34,8 @@ class FlowTexture(
     /** 纬度（弧度，北正南负）→ 漂移速度（每秒移动贴图宽度的几分之一，正 = 向东） */
     private val speedAt: (Float) -> Float,
     private val swirl: Swirl? = null,
+    /** true = 地球：只让海洋流动（波光粼粼的洋流纹理随洋流漂移），陆地不动 */
+    private val ocean: Boolean = false,
 ) {
   /** 旋转的风暴（大红斑）。坐标以贴图宽高为单位（0..1）。 */
   class Swirl(val cx: Float, val cy: Float, val rx: Float, val ry: Float, val degPerSec: Float)
@@ -91,6 +94,11 @@ class FlowTexture(
   var texture: SceneTexture? = null
     private set
 
+  /** 海洋遮罩和两层可横向无缝平铺的波纹噪声（0..255） */
+  private var oceanMask: BooleanArray? = null
+  private var noise1: IntArray? = null
+  private var noise2: IntArray? = null
+
   init {
     val scaled = if (source.width == width && source.height == height) source else Bitmap.createScaledBitmap(source, width, height, true)
     scaled.getPixels(src, 0, width, 0, 0, width, height)
@@ -118,6 +126,90 @@ class FlowTexture(
           sum / wsum
         }
     for (y in 0 until height) rowSpeed[y] -= ref
+
+    if (ocean) {
+      val mask = BooleanArray(width * height)
+      for (i in src.indices) {
+        val c = src[i]
+        val r = c and 255
+        val g = (c shr 8) and 255
+        val b = (c shr 16) and 255
+        mask[i] = b > r + 15 && b + 8 >= g
+      }
+      oceanMask = mask
+      noise1 = tileNoise(24, 12, 3, 11)
+      noise2 = tileNoise(40, 20, 3, 37)
+    }
+  }
+
+  /** 横向可无缝平铺的分形值噪声。cellsX/cellsY = 最粗一层的格子数。 */
+  private fun tileNoise(cellsX: Int, cellsY: Int, octaves: Int, seed: Int): IntArray {
+    val out = FloatArray(width * height)
+    var amp = 1f
+    var total = 0f
+    var cx = cellsX
+    var cy = cellsY
+    for (o in 0 until octaves) {
+      for (y in 0 until height) {
+        val fy = y.toFloat() / height * cy
+        val y0 = fy.toInt()
+        val ty = fy - y0
+        for (x in 0 until width) {
+          val fx = x.toFloat() / width * cx
+          val x0 = fx.toInt()
+          val tx = fx - x0
+          val x1 = (x0 + 1) % cx
+          fun h(ix: Int, iy: Int): Float {
+            var n = ix * 374761393 + iy * 668265263 + (seed + o * 101) * 2147483
+            n = (n xor (n ushr 13)) * 1274126177
+            return ((n xor (n ushr 16)) and 0xFFFF) / 65535f
+          }
+          val sx = tx * tx * (3 - 2 * tx)
+          val sy = ty * ty * (3 - 2 * ty)
+          val a = h(x0 % cx, y0) + (h(x1, y0) - h(x0 % cx, y0)) * sx
+          val b = h(x0 % cx, y0 + 1) + (h(x1, y0 + 1) - h(x0 % cx, y0 + 1)) * sx
+          out[y * width + x] += (a + (b - a) * sy) * amp
+        }
+      }
+      total += amp
+      amp *= 0.5f
+      cx *= 2
+      cy *= 2
+    }
+    return IntArray(out.size) { ((out[it] / total) * 255f).toInt().coerceIn(0, 255) }
+  }
+
+  /** 海洋：陆地保持原样；海面亮度随两层漂移的波纹变化，亮处带一点白色波光。 */
+  private fun renderOcean(t: Float, out: ByteBuffer) {
+    val ints = out.asIntBuffer()
+    val mask = oceanMask!!
+    val n1 = noise1!!
+    val n2 = noise2!!
+    val row = IntArray(width)
+    for (y in 0 until height) {
+      val base = y * width
+      var i1 = Math.floorMod(-(rowSpeed[y] * t * width).toInt(), width)
+      var i2 = Math.floorMod((rowSpeed[y] * 0.6f * t * width + t * 0.004f * width).toInt(), width)
+      for (x in 0 until width) {
+        val c = src[base + x]
+        if (!mask[base + x]) {
+          row[x] = c
+        } else {
+          val n = (n1[base + i1] + n2[base + i2]) ushr 1
+          val f = 205 + (n * 100 ushr 8) // 约 0.8 ～ 1.2 倍亮度
+          val glint = if (n > 170) (n - 170) * 2 else 0
+          val r = min(255, ((c and 255) * f ushr 8) + glint)
+          val g = min(255, (((c shr 8) and 255) * f ushr 8) + glint)
+          val b = min(255, (((c shr 16) and 255) * f ushr 8) + glint)
+          row[x] = (c and 0xFF000000.toInt()) or (b shl 16) or (g shl 8) or r
+        }
+        if (++i1 == width) i1 = 0
+        if (++i2 == width) i2 = 0
+      }
+      ints.position(base)
+      ints.put(row)
+    }
+    out.rewind()
   }
 
   private fun newBuffer(): ByteBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -165,6 +257,7 @@ class FlowTexture(
   }
 
   private fun render(t: Float, out: ByteBuffer) {
+    if (ocean) return renderOcean(t, out)
     val ints = out.asIntBuffer()
     // 两个错开半个周期的相位，权重呈三角形，交替接力
     val pa = (t / PERIOD) % 1f
@@ -254,7 +347,10 @@ object FlowProfiles {
       }
 
   /** 地球云层：热带信风向西、中纬度西风带向东 */
-  val earthClouds: (Float) -> Float = { lat -> 0.006f * -cos(3f * lat) }
+  val earthClouds: (Float) -> Float = { lat -> 0.012f * -cos(3f * lat) }
+
+  /** 地球洋流：赤道洋流向西、中纬度向东（北太平洋/北大西洋环流的简化） */
+  val earthOcean: (Float) -> Float = { lat -> 0.006f * -cos(3f * lat) + 0.002f }
 
   private fun deg(rad: Float) = rad * 180f / PI.toFloat()
 }

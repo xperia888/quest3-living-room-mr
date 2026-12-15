@@ -12,7 +12,7 @@
 ## 1. 拉取最新代码
 
 ```powershell
-cd D:\Dev\quest3-living-room-mr
+cd C:\Dev\quest3-living-room-mr
 git pull
 ```
 
@@ -28,19 +28,19 @@ git pull
 2. 填写：
    - **Name**：`LivingRoomMR`
    - **Version**：Unity 6.3 LTS
-   - **Location**：`D:\Dev\tmp`（随便一个空文件夹）
+   - **Location**：`C:\Dev\tmp`（随便一个空文件夹）
 3. **Configuration**：
    - **XR Plugin**：`OpenXR`
    - **SDKs**：`All`
 4. 点创建。等 Unity 自动打开项目后，**先关闭 Unity**。
-5. 打开文件资源管理器，把 `D:\Dev\tmp\LivingRoomMR\` 里的**所有内容**（Assets、Packages、ProjectSettings 等文件夹）复制到 `D:\Dev\quest3-living-room-mr\LivingRoomMR\`。提示有同名文件夹时选**合并 / 替换**。
-6. 打开 **Unity Hub** → **Projects** → 右上角 **Add → Add project from disk** → 选 `D:\Dev\quest3-living-room-mr\LivingRoomMR` → 打开它。
-7. 确认 Project 窗口里能看到 `Assets/_Project/Scripts/SolarSystem/`，并且底部 Console 没有红色报错。之后 `D:\Dev\tmp` 可以删掉。
+5. 打开文件资源管理器，把 `C:\Dev\tmp\LivingRoomMR\` 里的**所有内容**（Assets、Packages、ProjectSettings 等文件夹）复制到 `C:\Dev\quest3-living-room-mr\LivingRoomMR\`。提示有同名文件夹时选**合并 / 替换**。
+6. 打开 **Unity Hub** → **Projects** → 右上角 **Add → Add project from disk** → 选 `C:\Dev\quest3-living-room-mr\LivingRoomMR` → 打开它。
+7. 确认 Project 窗口里能看到 `Assets/_Project/Scripts/SolarSystem/`，并且底部 Console 没有红色报错。之后 `C:\Dev\tmp` 可以删掉。
 
 <details>
 <summary>MVDH 用不了时：用 Unity Hub 手动配置</summary>
 
-1. Unity Hub → **Add → Add project from disk** → 直接选 `D:\Dev\quest3-living-room-mr\LivingRoomMR`，用 Unity 6.3 LTS 打开（Unity 会自动补全项目文件）。
+1. Unity Hub → **Add → Add project from disk** → 直接选 `C:\Dev\quest3-living-room-mr\LivingRoomMR`，用 Unity 6.3 LTS 打开（Unity 会自动补全项目文件）。
 2. **Window → Package Management → Package Manager** → 左上角 **+ → Install package by name** → 输入 `com.meta.xr.sdk.all` → Install。
 3. 安装 URP：Package Manager 里搜索 **Universal RP** 安装；然后 **Project 窗口右键 → Create → Rendering → URP Asset (with Universal Renderer)**，再到 **Edit → Project Settings → Graphics** 把它拖到 **Default Render Pipeline**。
 4. **Edit → Project Settings → XR Plug-in Management**：Android 和 Windows 两个标签页都勾选 **OpenXR**。
@@ -164,7 +164,7 @@ Unity 默认字体没有中文字，会显示成方块，所以要加一个中�
 ## 8. 提交到 GitHub
 
 ```powershell
-cd D:\Dev\quest3-living-room-mr
+cd C:\Dev\quest3-living-room-mr
 git status
 ```
 确认没有出现 `LivingRoomMR/Library/`、`Temp/`、`Logs/`、`Builds/`，然后：

@@ -55,15 +55,15 @@
    > Git LFS 用来存放大文件（3D 模型、贴图、音频），避免仓库越来越臃肿。
 
 ### 2.2 把项目仓库克隆到电脑
-**路径里不要有中文和空格**，否则 Unity 打包 Android 时容易报奇怪的错。推荐放在 `D:\Dev\`：
+**路径里不要有中文和空格**，否则 Unity 打包 Android 时容易报奇怪的错。推荐放在 `C:\Dev\`：
 
 ```powershell
-mkdir D:\Dev
-cd D:\Dev
+mkdir C:\Dev
+cd C:\Dev
 git clone https://github.com/xperia888/quest3-living-room-mr.git
 ```
 
-第一次克隆会要求登录 GitHub，按弹窗提示在浏览器里授权即可。完成后你会得到 `D:\Dev\quest3-living-room-mr\` 文件夹。
+第一次克隆会要求登录 GitHub，按弹窗提示在浏览器里授权即可。完成后你会得到 `C:\Dev\quest3-living-room-mr\` 文件夹。
 
 > 不习惯命令行的话，也可以装 [GitHub Desktop](https://desktop.github.com/)，用 File → Clone repository 克隆到同一个位置。
 

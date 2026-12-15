@@ -3,7 +3,7 @@
 //   - 创建太阳、8 大行星、土星环、名牌、轨道线、知识卡片、提示牌；
 //   - 行星公转 + 自转（带真实的自转轴倾角）；
 //   - 用手抓起行星：行星变大、头顶出现中英文知识卡片；松手后行星沿弧线飞回轨道；
-//   - 抓起太阳可以把整个太阳系拖到别的地方；
+//   - 太阳系跟随孩子，始终在正前方腰部高度；
 //   - 休息提醒（见 BreakReminder.kt）。
 
 package io.github.xperia888.livingroom
@@ -18,7 +18,6 @@ import com.meta.spatial.core.Vector3
 import com.meta.spatial.isdk.IsdkGrabState
 import com.meta.spatial.isdk.IsdkGrabbable
 import com.meta.spatial.isdk.IsdkSphereCollider
-import com.meta.spatial.mruk.MRUKRoom
 import com.meta.spatial.runtime.AlphaMode
 import com.meta.spatial.runtime.MaterialSidedness
 import com.meta.spatial.runtime.SceneMaterial
@@ -30,9 +29,11 @@ import com.meta.spatial.toolkit.GrabbableType
 import com.meta.spatial.toolkit.Mesh
 import com.meta.spatial.toolkit.MeshCollision
 import com.meta.spatial.toolkit.Scale
+import com.meta.spatial.toolkit.Sphere
 import com.meta.spatial.toolkit.Transform
 import com.meta.spatial.toolkit.Visible
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -43,8 +44,19 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   companion object {
     private const val TAG = "LivingRoomSolar"
 
-    /** 行星所在平面离地面的高度（米） */
-    private const val PLANE_HEIGHT = 0.15f
+    /** 太阳系半径（米）：跟随模式下固定大小，伸手就能够到外圈行星 */
+    private const val FOLLOW_RADIUS = 1.0f
+
+    /** 太阳在孩子正前方多远（米） */
+    private const val FOLLOW_DISTANCE = 0.75f
+
+    /** 腰部高度 ≈ 眼睛高度 × 0.62（站着、坐着都适用） */
+    private const val WAIST_RATIO = 0.62f
+
+    /** 偏离超过这个距离（米）或角度（度）才开始跟随 */
+    private const val FOLLOW_START_DIST = 0.45f
+    private const val FOLLOW_START_ANGLE = 40f
+    private const val FOLLOW_SPEED = 2.5f
 
     /** 松手后飞回轨道的时间（秒） */
     private const val RETURN_SECONDS = 0.9f
@@ -73,11 +85,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   }
 
   private enum class Msg(val zh: String, val en: String) {
-    LOADING("正在识别你的房间…", "Looking at your room…"),
-    NO_ROOM(
-        "没有找到房间扫描，太阳系先放在你面前。\n可以在头显的 设置 > 物理空间 里扫描房间。",
-        "No room scan found, so the Solar System is in front of you. You can scan your room in Settings > Physical Space.",
-    ),
     HINT(
         "伸出手，捏住或抓住一颗行星，把它拿起来看看！",
         "Reach out and pinch or grab a planet to take a closer look!",
@@ -125,15 +132,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   /** 被输入事件标记为"正在被抓"的实体 id → 抓住它的手的数量 */
   private val grabCounts = HashMap<Long, Int>()
 
-  private var layout = SolarLayout.compute(1.2f)
+  private var layout = SolarLayout.compute(FOLLOW_RADIUS)
   private var center = Vector3(0f)
-  private var floorY = 0f
   private var placed = false
-  private var placedFromRoom = false
+  private var following = false
   private var orbitVersion = 0
-
-  private var pendingRoom: MRUKRoom? = null
-  private var roomLoadFailed = false
   private var elapsed = 0f
   private var lastNanos = 0L
   private var currentMsg: Msg? = null
@@ -161,11 +164,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       body.entity =
           Entity.create(
               listOf(
-                  Mesh(Uri.parse(surfaceUri), MeshCollision.NoCollision),
+                  Mesh(Uri.parse(surfaceUri), MeshCollision.LineTest),
                   Transform(Pose(Vector3(0f, -10f, 0f))),
                   Scale(Vector3(body.diameter)),
-                  Grabbable(true, GrabbableType.PIVOT_Y),
+                  // 碰撞球（相对物体自身大小，会随 Scale 缩放）；Sphere 会被 ISDK 自动转换成抓取用的碰撞体
+                  Sphere(grabRadiusLocal(body.diameter)),
                   IsdkSphereCollider(grabRadiusLocal(body.diameter)),
+                  Grabbable(true, GrabbableType.PIVOT_Y),
               )
           )
 
@@ -199,7 +204,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     }
     orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
     rebuildOrbits()
-    showMessage(Msg.LOADING, 0f)
   }
 
   /** IsdkSphereCollider 的半径是相对于物体自身（会随 Scale 一起缩放）。 */
@@ -232,15 +236,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   // ---------------------------------------------------------------- 外部事件
 
-  /** MRUK 读到房间后调用（可能在其它线程，这里只记下来，下一帧再处理）。 */
-  fun onRoomLoaded(room: MRUKRoom) {
-    pendingRoom = room
-  }
-
-  fun onRoomLoadFailed() {
-    roomLoadFailed = true
-  }
-
   fun onGrabEvent(entity: Entity, grabbed: Boolean) {
     val id = entity.id
     val n = (grabCounts[id] ?: 0) + if (grabbed) 1 else -1
@@ -265,60 +260,62 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val headReady = head.t.y > 0.3f || elapsed > 3f
     if (!headReady) return
 
-    handlePlacement(head)
-    if (!placed) return
+    updateFollow(head, dt)
 
     if (reminder.tick(dt)) applyReminderState()
     val frozen = reminder.state != BreakReminder.State.PLAYING
 
     updateBodies(dt, frozen)
+    logGrabDebug(dt)
     updateLabels(head, dt)
     updateMessage(head, dt)
   }
 
-  private fun handlePlacement(head: Pose) {
-    val room = pendingRoom
-    if (room != null) {
-      pendingRoom = null
-      try {
-        floorY = RoomPlacement.floorHeight(room)
-        val p = RoomPlacement.findInRoom(room, head)
-        if (p != null) {
-          applyPlacement(p)
-          placedFromRoom = true
-        } else if (!placed) {
-          applyPlacement(RoomPlacement.inFront(head, floorY))
-        }
-        Log.i(TAG, "Room placement: ${p?.center} r=${p?.radius}")
-      } catch (t: Throwable) {
-        Log.e(TAG, "Room placement failed", t)
-        if (!placed) applyPlacement(RoomPlacement.inFront(head, floorY))
-      }
-      if (currentMsg == Msg.LOADING) showMessage(Msg.HINT, 20f)
+  /**
+   * 跟随：太阳系始终在孩子正前方、腰部高度。
+   * 走动或转身超过一定距离/角度时才慢慢跟过来（小幅移动不跟，方便伸手去抓）；
+   * 手里抓着星球时不跟随。
+   */
+  private fun updateFollow(head: Pose, dt: Float) {
+    val fwd = RoomPlacement.flatForward(head)
+    val waistY = max(0.45f, head.t.y * WAIST_RATIO)
+    val desired = Vector3(head.t.x + fwd.x * FOLLOW_DISTANCE, waistY, head.t.z + fwd.z * FOLLOW_DISTANCE)
+    if (!placed) {
+      center = desired
+      placed = true
+      showMessage(Msg.HINT, 20f)
       return
     }
-    if (!placed && (roomLoadFailed || elapsed > 8f)) {
-      applyPlacement(RoomPlacement.inFront(head, floorY))
-      showMessage(Msg.NO_ROOM, 10f)
+    if (bodies.any { it.held }) return
+    val offset = Vector3(desired.x - center.x, 0f, desired.z - center.z)
+    val toCenter = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
+    val angle = if (toCenter.length() < 1e-3f) 0f else toCenter.angleBetweenDegrees(fwd)
+    if (!following && (offset.length() > FOLLOW_START_DIST || angle > FOLLOW_START_ANGLE || abs(desired.y - center.y) > 0.2f)) {
+      following = true
+    }
+    if (following) {
+      center = center.lerp(desired, 1f - exp(-FOLLOW_SPEED * dt))
+      if (center.distanceTo(desired) < 0.03f) following = false
     }
   }
 
-  private fun applyPlacement(p: Placement) {
-    val newLayout = SolarLayout.compute(p.radius)
-    center = Vector3(p.center.x, p.center.y + PLANE_HEIGHT, p.center.z)
-    val layouts = listOf(newLayout.sun) + newLayout.planets
-    for ((i, b) in bodies.withIndex()) {
-      b.layout = layouts[i]
-      b.entity.setComponent(IsdkSphereCollider(grabRadiusLocal(b.layout.diameter)))
-    }
-    val radiusChanged = !placed || newLayout.radius != layout.radius
-    layout = newLayout
-    if (radiusChanged) rebuildOrbits()
-    placed = true
+  private var debugTimer = 0f
+
+  /** 每 5 秒把抓取相关状态写进日志，方便排查（adb logcat -s LivingRoomSolar）。 */
+  private fun logGrabDebug(dt: Float) {
+    debugTimer += dt
+    if (debugTimer < 5f) return
+    debugTimer = 0f
+    val e = bodies.getOrNull(3)?.entity ?: return // 地球
+    val isdk = if (e.hasComponent<IsdkGrabbable>()) e.getComponent<IsdkGrabbable>().grabState.name else "none"
+    val col = if (e.hasComponent<IsdkSphereCollider>()) e.getComponent<IsdkSphereCollider>().radius else -1f
+    val pos = e.getComponent<Transform>().transform.t
+    Log.i(TAG, "debug earth isdkGrabbable=$isdk collider=$col scale=${bodies[3].diameter} pos=$pos center=$center counts=$grabCounts")
   }
 
   private fun isHeld(b: Body): Boolean {
     if ((grabCounts[b.entity.id] ?: 0) > 0) return true
+    if (b.entity.hasComponent<Grabbable>() && b.entity.getComponent<Grabbable>().isGrabbed) return true
     if (b.entity.hasComponent<IsdkGrabbable>()) {
       return b.entity.getComponent<IsdkGrabbable>().grabState == IsdkGrabState.Grabbed
     }
@@ -344,10 +341,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         if (!b.held) onGrabStart(b)
         b.pos = b.entity.getComponent<Transform>().transform.t
         b.diameter = approach(b.diameter, b.layout.inspectDiameter, dt, 8f)
-        if (b.body.isSun) {
-          // 拖动太阳 = 移动整个太阳系（高度保持在地面上方）
-          center = Vector3(b.pos.x, center.y, b.pos.z)
-        }
       } else {
         if (b.held) {
           b.returnT = 0f
@@ -386,7 +379,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     b.returnT = -1f
     b.lastGrabTime = System.nanoTime()
     everGrabbed = true
-    if (currentMsg == Msg.HINT || currentMsg == Msg.NO_ROOM) hideMessage()
+    if (currentMsg == Msg.HINT) hideMessage()
     Log.i(TAG, "Grabbed ${b.body.id}")
   }
 
@@ -440,7 +433,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       msgTimer -= dt
       if (msgTimer <= 0f) {
         hideMessage()
-        if (m == Msg.NO_ROOM && !everGrabbed) showMessage(Msg.HINT, 20f)
         return
       }
     }

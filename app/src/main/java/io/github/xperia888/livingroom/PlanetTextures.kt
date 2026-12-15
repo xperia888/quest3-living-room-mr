@@ -53,7 +53,8 @@ object PlanetTextures {
     src.getPixels(px, 0, w, 0, 0, w, h)
     for (i in px.indices) {
       val l = Color.red(px[i])
-      px[i] = Color.argb((l * 0.9f).toInt(), 255, 255, 255)
+      // 云整体淡一些（只保留约 6 成浓度），能看到更多海洋和陆地
+      px[i] = Color.argb((l * 0.6f).toInt(), 255, 255, 255)
     }
     return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
   }

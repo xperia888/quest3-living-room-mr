@@ -38,6 +38,8 @@ class FlowTexture(
     private val ocean: Boolean = false,
     /** true = 太阳：整个表面像沸腾一样明暗起伏（对流），不做横向平移，避免"撕裂" */
     private val boil: Boolean = false,
+    /** true = 地球云层：云不左右错位（避免撕裂），而是随漂移的噪声慢慢变浓、变淡，像云在生成和消散 */
+    private val cloudAlpha: Boolean = false,
 ) {
   /** 旋转的风暴（大红斑）。坐标以贴图宽高为单位（0..1）。 */
   class Swirl(val cx: Float, val cy: Float, val rx: Float, val ry: Float, val degPerSec: Float)
@@ -129,10 +131,10 @@ class FlowTexture(
         }
     for (y in 0 until height) rowSpeed[y] -= ref
 
-    if (ocean || boil) {
+    if (ocean || boil || cloudAlpha) {
       val mask = BooleanArray(width * height)
       for (i in src.indices) {
-        if (boil) {
+        if (boil || cloudAlpha) {
           mask[i] = true
           continue
         }
@@ -143,7 +145,7 @@ class FlowTexture(
         mask[i] = b > r + 15 && b + 8 >= g
       }
       oceanMask = mask
-      noise1 = if (boil) tileNoise(48, 24, 3, 11) else tileNoise(24, 12, 3, 11)
+      noise1 = if (boil || cloudAlpha) tileNoise(48, 24, 3, 11) else tileNoise(24, 12, 3, 11)
       noise2 = if (boil) tileNoise(80, 40, 2, 37) else tileNoise(40, 20, 3, 37)
     }
   }
@@ -202,6 +204,15 @@ class FlowTexture(
           row[x] = c
         } else {
           val n = (n1[base + i1] + n2[base + i2]) ushr 1
+          if (cloudAlpha) {
+            // 只改变云的浓淡（不透明度 0.45～1.4 倍），颜色不变
+            val fa = 115 + (n * 245 ushr 8)
+            val a = min(255, ((c ushr 24) * fa) ushr 8)
+            row[x] = (c and 0x00FFFFFF) or (a shl 24)
+            if (++i1 == width) i1 = 0
+            if (++i2 == width) i2 = 0
+            continue
+          }
           val f = if (boil) 215 + (n * 85 ushr 8) else 205 + (n * 100 ushr 8) // 亮度起伏
           val glint = if (boil) 0 else if (n > 170) (n - 170) * 2 else 0
           val r = min(255, ((c and 255) * f ushr 8) + glint)
@@ -263,7 +274,7 @@ class FlowTexture(
   }
 
   private fun render(t: Float, out: ByteBuffer) {
-    if (ocean || boil) return renderOcean(t, out)
+    if (ocean || boil || cloudAlpha) return renderOcean(t, out)
     val ints = out.asIntBuffer()
     // 两个错开半个周期的相位，权重呈三角形，交替接力
     val pa = (t / PERIOD) % 1f
@@ -356,7 +367,7 @@ object FlowProfiles {
   val earthClouds: (Float) -> Float = { lat -> 0.012f * -cos(3f * lat) }
 
   /** 地球洋流：赤道洋流向西、中纬度向东（北太平洋/北大西洋环流的简化） */
-  val earthOcean: (Float) -> Float = { lat -> 0.006f * -cos(3f * lat) + 0.002f }
+  val earthOcean: (Float) -> Float = { lat -> 0.012f * -cos(3f * lat) + 0.004f }
 
   private fun deg(rad: Float) = rad * 180f / PI.toFloat()
 }

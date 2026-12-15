@@ -135,6 +135,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 会流动的表面 / 云层贴图（没有大气流动的星球为 null） */
     var flow: FlowTexture? = null
     var cloudFlow: FlowTexture? = null
+    var ringFlow: RingFlow? = null
 
     var angle = layout.startAngle
     var spinDeg = 0f
@@ -161,6 +162,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     get() = bodies[0]
 
   private lateinit var orbits: Entity
+  private lateinit var sunActivity: SunActivity
   private lateinit var note: Entity
   private val messages = HashMap<Msg, Entity>()
   private val visibleState = HashMap<Long, Boolean>()
@@ -226,9 +228,14 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (b.hasRings) {
         val ringUri = "mesh://ring/${b.id}"
         val half = 0.5f * Textures.RING_OUTER
-        val ringTex = FadeTexture.fromBitmap(PlanetTextures.saturnRing(activity))
+        val rf = RingFlow(PlanetTextures.saturnRing(activity))
+        body.ringFlow = rf
         activity.registerMeshCreator(ringUri) { _: Entity ->
-          SceneMesh.quad(Vector3(-half, -half, 0f), Vector3(half, half, 0f), fadeMaterial(ringTex))
+          val mat =
+              SceneMaterial(rf.createTexture(), AlphaMode.TRANSLUCENT, SceneMaterial.UNLIT_SHADER).apply {
+                setSidedness(MaterialSidedness.DOUBLE_SIDED)
+              }
+          SceneMesh.quad(Vector3(-half, -half, 0f), Vector3(half, half, 0f), mat)
         }
         body.ring = plainEntity(ringUri)
       }
@@ -236,7 +243,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (b.id == "earth") {
         PlanetTextures.earthClouds(activity)?.let { cloudBmp ->
           val uri = "mesh://clouds/earth"
-          val cf = FlowTexture(cloudBmp, 512, 256, FlowProfiles.earthClouds)
+          val cf = FlowTexture(cloudBmp, 512, 256, FlowProfiles.earthClouds, cloudAlpha = true)
           body.cloudFlow = cf
           activity.registerMeshCreator(uri) { _: Entity ->
             SceneMesh.sphere(
@@ -254,7 +261,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         body.halo2 = fadeQuadEntity("mesh://halo2/sun", FadeTexture.fromBitmap(PlanetTextures.glow(Color.rgb(255, 140, 40), 0.22f, 0.45f, 1.4f)))
       } else {
         PlanetTextures.atmosphereColor(b.id)?.let { c ->
-          body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.glow(c, 0.77f, 0.6f, 1.6f, size = 128)))
+          body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.glow(c, 0.85f, 0.3f, 2.2f, size = 128)))
         }
       }
 
@@ -276,6 +283,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     }
     orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
     rebuildOrbits()
+    sunActivity = SunActivity(activity).also { it.create() }
   }
 
   /** IsdkSphereCollider 的半径是相对于物体自身（会随 Scale 一起缩放）。 */
@@ -375,7 +383,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val run = !frozen && !hidden
       b.flow?.tick(dt, run, b.held)
       b.cloudFlow?.tick(dt, run, b.held)
+      b.ringFlow?.tick(dt, run)
     }
+    sunActivity.tick(dt, sun.pos, sun.diameter, head, !hidden)
     logGrabDebug(dt)
     updateLabels(head, dt)
     updateMessage(head, dt)
@@ -626,8 +636,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.held = heldNow
 
       b.ring?.let { ring ->
-        // 光环始终在星球赤道面上
-        ring.setComponent(Transform(Pose(b.pos, rot * Quaternion(-90f, 0f, 0f))))
+        // 光环始终在星球赤道面上；环自己的公转由 RingFlow 的贴图表现，不跟着星球自转
+        val ringBase = if (heldNow || b.returnT >= 0f) rot else b.tilt
+        ring.setComponent(Transform(Pose(b.pos, ringBase * Quaternion(-90f, 0f, 0f))))
         ring.setComponent(Scale(Vector3(b.diameter)))
       }
       b.clouds?.let { c ->
@@ -667,7 +678,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.halo?.let { h ->
         setVisible(h, show)
         val pulse = if (b.body.isSun) 1f + 0.06f * sin(elapsed * 2.1f) + 0.03f * sin(elapsed * 5.3f) else 1f + 0.04f * sin(elapsed * 1.6f + b.layout.startAngle)
-        val size = b.diameter * (if (b.body.isSun) 3f else 1.3f) * pulse
+        val size = b.diameter * (if (b.body.isSun) 3f else 1.18f) * pulse
         // 光晕放在星球中心、正对眼睛，中间部分会被星球本身挡住，只露出外圈
         h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, elapsed * 4f))))
         h.setComponent(Scale(Vector3(size)))

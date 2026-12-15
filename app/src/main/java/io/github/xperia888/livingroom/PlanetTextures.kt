@@ -91,6 +91,14 @@ object PlanetTextures {
   }
 
   /** 土星环：用真实的环图（一条从内到外的色带）画成正方形圆环；没有贴图时用代码画。 */
+  /** 土星环的径向颜色剖面（从内到外 2048 个采样，带透明度）；缺文件时返回 null。 */
+  fun saturnRingProfile(context: Context): IntArray? {
+    val strip = load(context, "2k_saturn_ring_alpha.png") ?: return null
+    val row = IntArray(strip.width)
+    strip.getPixels(row, 0, strip.width, 0, strip.height / 2, strip.width, 1)
+    return row
+  }
+
   fun saturnRing(context: Context): Bitmap {
     val strip = load(context, "2k_saturn_ring_alpha.png") ?: return Textures.saturnRing()
     val sw = strip.width

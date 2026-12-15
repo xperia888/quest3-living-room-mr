@@ -53,12 +53,16 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   companion object {
     private const val TAG = "LivingRoomSolar"
+    /** 照亮星球的方向（指向光源），与 MainActivity 里 sunDirection 相反 */
+    private val LIGHT_DIR = Vector3(1f, 3f, -2f).normalize()
 
     /** 太阳系半径（米）：跟随模式下固定大小，伸手就能够到外圈行星 */
     private const val FOLLOW_RADIUS = 1.0f
 
-    /** 太阳在孩子正前方多远（米） */
+    /** 太阳在孩子正前方多远（米）：默认值，可以用摇杆或双手捏合推拉来调整 */
     private const val FOLLOW_DISTANCE = 0.75f
+    private const val MIN_DISTANCE = 0.4f
+    private const val MAX_DISTANCE = 2.5f
 
     /** 腰部高度 ≈ 眼睛高度 × 0.62（站着、坐着都适用） */
     private const val WAIST_RATIO = 0.62f
@@ -104,8 +108,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   private enum class Msg(val zh: String, val en: String) {
     HINT(
-        "伸出手，捏住或抓住一颗行星，把它拿起来看看！",
-        "Reach out and pinch or grab a planet to take a closer look!",
+        "伸出手，捏住或抓住一颗行星，把它拿起来看看！双手捏合往前推、往回拉，可以调整太阳系的远近。",
+        "Pinch or grab a planet to take a closer look! Pinch with both hands and push or pull to move the solar system.",
     ),
     BREAK(
         "休息一下吧！眨眨眼睛，看看远处的东西 20 秒。",
@@ -231,7 +235,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (b.hasRings) {
         val ringUri = "mesh://ring/${b.id}"
         val half = 0.5f * Textures.RING_OUTER
-        val rf = RingFlow(PlanetTextures.saturnRing(activity))
+        val rf = RingFlow(PlanetTextures.saturnRing(activity), PlanetTextures.saturnRingProfile(activity))
         body.ringFlow = rf
         activity.registerMeshCreator(ringUri) { _: Entity ->
           val mat =
@@ -385,6 +389,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     interactTimer = if (interacting) INTERACT_HOLD else max(0f, interactTimer - dt)
     timeScale = approach(timeScale, if (interactTimer > 0f) 0f else 1f, dt, 3f)
 
+    if (!bodies.any { it.held || it.hovered }) adjustDistance(head, dt) else pinchStart = null
     updateFollow(head, dt)
 
     if (reminder.tick(dt)) applyReminderState()
@@ -409,10 +414,64 @@ class SolarSystemController(private val activity: AppSystemActivity) {
    * 只有走开或转身比较多、并持续 1.5 秒以上，才慢慢跟过来；
    * 手靠近或抓着星球时（以及之后 4 秒）不跟随。
    */
+  /** 太阳系离人的距离（米） */
+  private var followDistance = FOLLOW_DISTANCE
+  /** 双手捏合开始时：两手到头的水平距离平均值、当时的太阳系距离 */
+  private var pinchStart: Pair<Float, Float>? = null
+
+  /**
+   * 没有拿着、也没有靠近星球时，调整整个太阳系离自己的远近：
+   *   - 手柄：任意摇杆往前推 = 推远，往后拉 = 拉近；
+   *   - 手势：两只手同时捏合（拇指和食指捏住），一起往前推 = 推远，一起往回拉 = 拉近，松开就停。
+   */
+  private fun adjustDistance(head: Pose, dt: Float) {
+    val hands = handEntities()
+    var stick = 0f
+    var pinches = 0
+    for (h in hands) {
+      try {
+        if (!h.hasComponent<Controller>()) continue
+        val c = h.getComponent<Controller>()
+        if (!c.isActive) continue
+        val st = c.buttonState
+        if (st and (ButtonBits.ButtonThumbLU or ButtonBits.ButtonThumbRU) != 0) stick += 1f
+        if (st and (ButtonBits.ButtonThumbLD or ButtonBits.ButtonThumbRD) != 0) stick -= 1f
+        if (st and (ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR) != 0) pinches++
+      } catch (t: Throwable) {
+        // 组件可能刚被回收，跳过
+      }
+    }
+    var newDist = followDistance
+    if (stick != 0f) {
+      newDist += stick.coerceIn(-1f, 1f) * 0.6f * dt
+      pinchStart = null
+    } else if (pinches >= 2 && hands.size >= 2) {
+      val fwd = RoomPlacement.flatForward(head)
+      val reach =
+          try {
+            hands.map { (handPos(it) - head.t).let { v -> v.x * fwd.x + v.z * fwd.z } }.average().toFloat()
+          } catch (t: Throwable) {
+            return
+          }
+      val start = pinchStart ?: Pair(reach, followDistance).also { pinchStart = it }
+      // 手推出去 10 cm，太阳系远 25 cm
+      newDist = start.second + (reach - start.first) * 2.5f
+    } else {
+      pinchStart = null
+    }
+    newDist = newDist.coerceIn(MIN_DISTANCE, MAX_DISTANCE)
+    if (abs(newDist - followDistance) > 1e-4f) {
+      // 太阳系沿着"人 → 太阳系"的方向直接移动，马上看到变化
+      val dir = Vector3(center.x - head.t.x, 0f, center.z - head.t.z).let { if (it.length() < 1e-3f) RoomPlacement.flatForward(head) else it.normalize() }
+      center = center + dir * (newDist - followDistance)
+      followDistance = newDist
+    }
+  }
+
   private fun updateFollow(head: Pose, dt: Float) {
     val fwd = RoomPlacement.flatForward(head)
     val waistY = max(0.45f, head.t.y * WAIST_RATIO)
-    val desired = Vector3(head.t.x + fwd.x * FOLLOW_DISTANCE, waistY, head.t.z + fwd.z * FOLLOW_DISTANCE)
+    val desired = Vector3(head.t.x + fwd.x * followDistance, waistY, head.t.z + fwd.z * followDistance)
     if (!placed) {
       center = desired
       placed = true
@@ -654,7 +713,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.ring?.let { ring ->
         // 光环始终在星球赤道面上；环自己的公转由 RingFlow 的贴图表现，不跟着星球自转
         val ringBase = if (heldNow || b.returnT >= 0f) rot else b.tilt
-        ring.setComponent(Transform(Pose(b.pos, ringBase * Quaternion(-90f, 0f, 0f))))
+        val ringRot = ringBase * Quaternion(-90f, 0f, 0f)
+        ring.setComponent(Transform(Pose(b.pos, ringRot)))
+        // 光照方向和场景灯光一致（MainActivity 里的 sunDirection 的反方向），算土星投在环上的影子和背光面
+        val inv = ringRot.inverse()
+        val view = (head.t - b.pos).let { if (it.length() < 1e-3f) Vector3(0f, 0f, 1f) else it.normalize() }
+        b.ringFlow?.setLighting((inv * LIGHT_DIR).normalize(), (inv * view).normalize())
         ring.setComponent(Scale(Vector3(b.diameter)))
       }
       b.clouds?.let { c ->

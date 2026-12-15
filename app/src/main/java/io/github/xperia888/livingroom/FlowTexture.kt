@@ -22,6 +22,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
@@ -91,6 +92,7 @@ class FlowTexture(
   }
 
   private val src = IntArray(width * height)
+  private val boilLut = IntArray(256)
   private val rowSpeed = FloatArray(height)
   private val ready = AtomicReference<ByteBuffer?>(null)
   private val busy = AtomicBoolean(false)
@@ -265,6 +267,8 @@ class FlowTexture(
     val n1 = noise1!!
     val n2 = noise2!!
     val row = IntArray(width)
+    // 米粒组织：每个相位值对应的亮度（0..256），随时间循环
+    if (boil) for (k in 0 until 256) boilLut[k] = (128f + 127f * sin(t * 1.3f + k * (2f * PI.toFloat() / 256f) * 3f)).toInt()
     // 黑子群强度（0..256）：各群以不同速度慢慢长大、消退
     val gw = IntArray(5) { g -> ((0.55f + 0.45f * sin(groupPhase[g] + t * groupRate[g])) * 256f).toInt() }
     // 云层用：两个错开半个周期的相位（同 render()），平移量带小数，取样时左右两个像素插值，避免锯齿和撕裂
@@ -282,8 +286,10 @@ class FlowTexture(
       val fB = ((shB - floor(shB)) * 256f).toInt()
       var ja = Math.floorMod(-floor(shA).toInt() - 1, width)
       var jb = Math.floorMod(-floor(shB).toInt() - 1, width)
-      var i1 = Math.floorMod(-(rowSpeed[y] * t * width).toInt(), width)
-      var i2 = Math.floorMod((rowSpeed[y] * 0.6f * t * width + t * 0.004f * width).toInt(), width)
+      // 太阳：较差自转让米粒组织一条条纬度带以不同速度流过（放大 3 倍，看得出来）
+      val flowK = if (boil) 3f else 1f
+      var i1 = Math.floorMod(-(rowSpeed[y] * flowK * t * width).toInt(), width)
+      var i2 = Math.floorMod((rowSpeed[y] * 0.6f * flowK * t * width + t * 0.004f * width).toInt(), width)
       for (x in 0 until width) {
         val c = src[base + x]
         if (!mask[base + x]) {
@@ -297,7 +303,7 @@ class FlowTexture(
             val sa = blend(src[base + ja1], src[base + ja], 256 - fA, fA)
             val sb = blend(src[base + jb1], src[base + jb], 256 - fB, fB)
             val cc = blend(sa, sb, wa, wb)
-            val fa = 155 + (n * 180 ushr 8)
+            val fa = 140 + (n * 160 ushr 8)
             val a = min(255, ((cc ushr 24) * fa) ushr 8)
             row[x] = (cc and 0x00FFFFFF) or (a shl 24)
             if (++i1 == width) i1 = 0
@@ -306,7 +312,15 @@ class FlowTexture(
             if (++jb == width) jb = 0
             continue
           }
-          var f = if (boil) 215 + (n * 85 ushr 8) else 205 + (n * 100 ushr 8) // 亮度起伏
+          var f: Int
+          if (boil) {
+            // 米粒组织"沸腾"：每个对流泡按自己的相位变亮、变暗，像一锅翻滚的热等离子体
+            val gran = min(255, (n1[base + i1] * boilLut[n2[base + i2] and 255]) ushr 7)
+            f = 192 + (gran * 130 ushr 8)
+          } else {
+            // 洋流：明暗对比加大，海面随洋流漂移的纹理更明显
+            f = 178 + (n * 150 ushr 8)
+          }
           if (boil) {
             val g = spotGroup!![base + x]
             if (g >= 0) {
@@ -314,9 +328,11 @@ class FlowTexture(
               f = f * (256 - ((spotDepth!![base + x] * w) ushr 8)) / 256 + ((facula!![base + x] * w) ushr 8)
             }
           }
-          val glint = if (boil) 0 else if (n > 170) (n - 170) * 2 else 0
+          val glint = if (boil) 0 else if (n > 150) min(110, (n - 150) * 2) else 0
+          // 洋流较强处海水偏青绿色（浮游生物和泥沙），较弱处偏深蓝
+          val teal = if (boil) 0 else max(0, (n - 128) shr 3)
           val r = min(255, ((c and 255) * f ushr 8) + glint)
-          val g = min(255, (((c shr 8) and 255) * f ushr 8) + glint)
+          val g = min(255, (((c shr 8) and 255) * f ushr 8) + glint + teal)
           val b = min(255, (((c shr 16) and 255) * f ushr 8) + glint)
           row[x] = (c and 0xFF000000.toInt()) or (b shl 16) or (g shl 8) or r
         }

@@ -1,7 +1,7 @@
 // 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoDebug.kt
 // 作用：调试开关。可以用 adb 在电脑上改，不用重新打包（改完要重启恐龙博物馆）：
-//   关掉"墙和家具挡住恐龙"：adb shell setprop debug.dino.occlusion 0
-//   重新打开：               adb shell setprop debug.dino.occlusion 1
+//   打开"墙和家具挡住恐龙"（默认关；目前会把恐龙整只挡掉，待修）：adb shell setprop debug.dino.occlusion 1
+//   关掉：                     adb shell setprop debug.dino.occlusion 0
 //   不读房间扫描：           adb shell setprop debug.dino.noroom 1
 //   大恐龙用静态模型（不带动画）：adb shell setprop debug.dino.static 1
 //   打开 MRUK 世界锁定：     adb shell setprop debug.dino.worldlock 1（默认关）
@@ -20,7 +20,7 @@ object DinoDebug {
       }
 
   val occlusion: Boolean
-    get() = prop("debug.dino.occlusion", "1") != "0"
+    get() = prop("debug.dino.occlusion", "0") != "0"
 
   val worldLock: Boolean
     get() = prop("debug.dino.worldlock", "0") == "1"

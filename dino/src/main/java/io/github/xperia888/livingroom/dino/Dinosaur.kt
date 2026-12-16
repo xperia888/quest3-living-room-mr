@@ -97,12 +97,12 @@ class Dinosaur(
   init {
     val (w, r) =
         when (species.id) {
-          "trex" -> 1.38f to 1.17f
-          "triceratops" -> 2.92f to 0.75f
-          "apatosaurus" -> 5.21f to 1.88f
-          "stegosaurus" -> 2.92f to 1.88f
-          "parasaurolophus" -> 1.17f to 0.83f
-          else -> 2.42f to 0.83f
+          "trex" -> 2.97f to 2.23f
+          "triceratops" -> 2.30f to 2.23f
+          "sauroposeidon" -> 3.23f to 2.23f
+          "stegosaurus" -> 2.33f to 2.23f
+          "ankylosaurus" -> 2.27f to 2.23f
+          else -> 1.23f to 2.23f
         }
     walkCycle = w
     roarClip = r

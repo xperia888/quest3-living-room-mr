@@ -42,7 +42,9 @@ object PlanetTextures {
 
   /** 星球表面：优先真实贴图，否则用代码画。 */
   fun surface(context: Context, body: CelestialBody, seed: Int): Bitmap =
-      load(context, assetName(body.id), sampleSize(body.id)) ?: Textures.surface(body.style, seed = seed)
+      load(context, assetName(body.id), sampleSize(body.id))
+          ?: if (body.id == "moon") Bitmap.createBitmap(MoonSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
+          else Textures.surface(body.style, seed = seed)
 
   /** 地球云层：把云图的亮度当作透明度（白云，其余透明）。没有贴图时返回 null。 */
   fun earthClouds(context: Context): Bitmap? {

@@ -92,7 +92,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 碰撞球最小半径（米），小行星也要好抓 */
     private const val MIN_GRAB_RADIUS = 0.06f
     /** 月球紧挨着地球，碰撞球小一点，免得抓地球时抓到月球 */
-    private const val MOON_GRAB_RADIUS = 0.028f
+    private const val MOON_GRAB_RADIUS = 0.02f
+    private const val EARTH_GRAB_RADIUS = 0.04f
 
     private const val TAG_W = 0.16f
     private const val TAG_H = 0.05f
@@ -231,8 +232,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
                   Transform(Pose(Vector3(0f, -10f, 0f))),
                   Scale(Vector3(body.diameter)),
                   // 碰撞球（相对物体自身大小，会随 Scale 缩放）；Sphere 会被 ISDK 自动转换成抓取用的碰撞体
-                  Sphere(grabRadiusLocal(body.diameter, b.id == "moon")),
-                  IsdkSphereCollider(grabRadiusLocal(body.diameter, b.id == "moon")),
+                  Sphere(grabRadiusLocal(body.diameter, b.id)),
+                  IsdkSphereCollider(grabRadiusLocal(body.diameter, b.id)),
                   Grabbable(true, GrabbableType.PIVOT_Y),
               )
           )
@@ -313,11 +314,18 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   }
 
   /** IsdkSphereCollider 的半径是相对于物体自身（会随 Scale 一起缩放）。 */
-  private fun grabRadiusLocal(diameter: Float, small: Boolean = false): Float =
-      max(0.55f, (if (small) MOON_GRAB_RADIUS else MIN_GRAB_RADIUS) / diameter)
+  private fun grabRadiusLocal(diameter: Float, id: String): Float {
+    // 地球和月球挨得很近，碰撞球都小一点，免得抓一个抓到另一个
+    val min = when (id) {
+      "moon" -> MOON_GRAB_RADIUS
+      "earth" -> EARTH_GRAB_RADIUS
+      else -> MIN_GRAB_RADIUS
+    }
+    return max(0.55f, min / diameter)
+  }
 
   /**
-   * 月球：直径约为地球的 27%（真实比例），绕地球的距离压缩到伸手可分辨的程度；
+   * 月球：直径约为地球的 27%（真实比例），离地球的距离压缩到紧挨着地球；
    * 绕地球一圈 12 秒，自转和公转同步（潮汐锁定），总是同一面朝着地球。
    */
   private fun moonLayout(): PlanetLayout {
@@ -326,7 +334,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         body = SolarSystemCatalog.MOON,
         diameter = max(0.016f, earth.diameter * 0.273f),
         inspectDiameter = 0.13f,
-        orbitRadius = max(earth.diameter * 1.3f, 0.085f),
+        // 紧挨着地球（中心距约 1 个地球直径），一眼看出是地球的卫星
+        orbitRadius = earth.diameter * 1.0f,
         orbitSeconds = 12f,
         spinSeconds = 12f,
         startAngle = 0.7f,

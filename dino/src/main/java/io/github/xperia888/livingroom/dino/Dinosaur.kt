@@ -67,6 +67,7 @@ class Dinosaur(
     private set
 
   private val exitPoint = entrance.start
+  private val wallInward: Vector3? = entrance.inward
   private val path = ArrayDeque<Vector3>()
   private var stateTimer = 0f
   private var idleTimer = 4f
@@ -118,8 +119,16 @@ class Dinosaur(
     // 站的位置：恐龙鼻子离孩子约 1.8 米（小恐龙 1.2 米），身体在孩子前面
     val u = Vector3(user.x, room.floorY, user.z)
     val toUser = room.flat(u - entrance.reveal)
-    val keep = (if (length < 3f) 1.2f else 1.8f) + front
-    var spot = u - toUser * keep
+    val wantNose = if (length < 3f) 1.2f else 1.8f
+    var spot: Vector3
+    val inward = entrance.inward
+    if (inward != null) {
+      // 从墙里出来：鼻子至少伸进墙里 1.1 米（房间小时离孩子近一点，但不少于 0.7 米）
+      val nose = min(wantNose, entrance.wallDepth - 1.1f).coerceAtLeast(0.7f)
+      spot = u - inward * (nose + front)
+    } else {
+      spot = u - toUser * (wantNose + front)
+    }
     // 别站进家具里：往回退直到空地（最多退 3 米）
     var tries = 0
     // 大恐龙身体在墙外面也没关系（墙会挡住），只避开家具
@@ -273,6 +282,22 @@ class Dinosaur(
   private fun startWander(user: Vector3) {
     // 在"家"附近随便找一个点，保证鼻子离孩子不太近、不站进家具里
     val u = Vector3(user.x, room.floorY, user.z)
+    val inward = wallInward
+    if (inward != null) {
+      // 从墙里出来的恐龙：只沿着墙左右挪一点、前后挪一点，保证头还在房间里
+      val right = Vector3(-inward.z, 0f, inward.x)
+      for (i in 0 until 10) {
+        val p = homeSpot + right * ((Random.nextFloat() * 2f - 1f) * 1.0f) + inward * ((Random.nextFloat() - 0.6f) * 0.5f)
+        if ((p - u).length() < front + 0.6f) continue
+        path.clear()
+        path.add(p)
+        state = State.WANDER
+        play(species.animWalk)
+        return
+      }
+      idleTimer = 4f
+      return
+    }
     val minDist = (if (length < 3f) 1.0f else 1.6f) + front
     for (i in 0 until 10) {
       val a = Random.nextFloat() * 2f * PI.toFloat()

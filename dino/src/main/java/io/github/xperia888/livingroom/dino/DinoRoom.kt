@@ -54,6 +54,9 @@ data class Entrance(
     /** 走出来后第一个落脚点 */
     val reveal: Vector3,
     val kindZh: String,
+    /** 从墙里出来时：墙指向房间内的方向，以及孩子离这面墙的距离（米）。其他出场方式为 null / 0 */
+    val inward: Vector3? = null,
+    val wallDepth: Float = 0f,
 )
 
 class DinoRoom(private val activity: AppSystemActivity) {
@@ -278,13 +281,14 @@ class DinoRoom(private val activity: AppSystemActivity) {
         }
       }
       // 2) 从墙里走出来：选孩子面前（或侧面）离得够远的墙
+      // 优先选离孩子远的墙（恐龙有地方走出来、头能伸进来），其次是孩子面前的墙
       val wall =
           walls
-              .filter { (u - it.center).dot(it.inward) > 1.5f }
+              .filter { (u - it.center).dot(it.inward) > 1.2f }
               .maxByOrNull { w ->
-                val toWall = Vector3(w.center.x - u.x, 0f, w.center.z - u.z)
-                val dist = toWall.length()
-                toWall.normalize().dot(forward) * 2f + min(dist, 5f) * 0.4f
+                val depth = (u - w.center).dot(w.inward)
+                val toWall = Vector3(w.center.x - u.x, 0f, w.center.z - u.z).normalize()
+                min(depth, 4f) + toWall.dot(forward) * 0.8f
               }
       if (wall != null) {
         // 墙上离孩子最近的点（限制在墙的宽度内）
@@ -293,7 +297,8 @@ class DinoRoom(private val activity: AppSystemActivity) {
         val onWall = Vector3(wall.center.x, floorY, wall.center.z) + wall.right * along
         val start = onWall - wall.inward * (front + 0.4f)
         val reveal = onWall + wall.inward * 0.8f
-        return Entrance(start, reveal, "从墙里走出来")
+        val depth = (u - wall.center).dot(wall.inward)
+        return Entrance(start, reveal, "从墙里走出来", wall.inward, depth)
       }
     }
     // 3) 没有房间数据：从正前方远处走过来

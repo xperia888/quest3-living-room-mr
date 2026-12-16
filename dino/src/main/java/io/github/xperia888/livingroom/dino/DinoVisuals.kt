@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** 把 Bitmap 上传成 GPU 贴图（预乘透明度，按 GPU 字节顺序）。 */
 object DinoTex {
@@ -166,36 +167,37 @@ object DinoVisuals {
 
   /**
    * 量身高的尺子：竖条，每 0.5 米一个刻度，每 1 米写数字。
-   * 返回的 Bitmap 高度 = heightM × PX_PER_M，宽 160 像素；贴到 RULER_W × heightM 的平面上。
+   * 返回的 Bitmap 高度 = heightM × PX_PER_M，宽 RULER_W × PX_PER_M 像素；贴到 RULER_W × heightM 的平面上。
    */
-  const val PX_PER_M = 160
-  const val RULER_W = 0.22f
+  const val PX_PER_M = 400
+  const val RULER_W = 0.32f
 
   fun ruler(heightM: Float): Bitmap {
-    val w = 220
+    // 横竖像素密度一致（PX_PER_M 像素/米），贴上去才不会被拉长
+    val w = (RULER_W * PX_PER_M).roundToInt()
     val h = max(PX_PER_M, ceil(heightM * PX_PER_M).toInt())
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
-    // 尺身：半透明白色竖条
-    val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 248, 230) }
-    c.drawRoundRect(RectF(150f, 0f, 190f, h.toFloat()), 12f, 12f, body)
-    val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(240, 40, 30, 20); strokeWidth = 4f }
-    val num = tp(54f, Color.WHITE, true).apply { textAlign = Paint.Align.RIGHT }
+    // 尺身：半透明白色竖条（右边 3 厘米宽）
+    val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(160, 255, 248, 230) }
+    c.drawRoundRect(RectF(w - 40f, 0f, w - 4f, h.toFloat()), 8f, 8f, body)
+    val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(240, 40, 30, 20) }
+    val num = tp(38f, Color.WHITE, true).apply { textAlign = Paint.Align.RIGHT }
     val numStroke =
-        tp(54f, Color.argb(200, 0, 0, 0), true).apply {
+        tp(38f, Color.argb(200, 0, 0, 0), true).apply {
           textAlign = Paint.Align.RIGHT
           style = Paint.Style.STROKE
-          strokeWidth = 8f
+          strokeWidth = 6f
         }
     var m = 0.5f
     while (m < heightM + 0.01f) {
       val yy = h - m * PX_PER_M
       val whole = (m * 2).toInt() % 2 == 0
-      c.drawLine(if (whole) 120f else 140f, yy, 190f, yy, tick.apply { strokeWidth = if (whole) 6f else 4f })
+      c.drawLine(if (whole) w - 56f else w - 44f, yy, w - 4f, yy, tick.apply { strokeWidth = if (whole) 4f else 3f })
       if (whole) {
         val t = "${m.toInt()}米"
-        c.drawText(t, 115f, yy + 18f, numStroke)
-        c.drawText(t, 115f, yy + 18f, num)
+        c.drawText(t, w - 60f, yy + 13f, numStroke)
+        c.drawText(t, w - 60f, yy + 13f, num)
       }
       m += 0.5f
     }

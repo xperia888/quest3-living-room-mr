@@ -18,6 +18,8 @@
   <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
   <!-- 透视：看到真实的客厅 -->
   <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+  <!-- 无边界：全程透视、看得见真实房间，可以在客厅里绕着恐龙走，不会一出"原地边界"小圈就弹提示、画面消失 -->
+  <uses-feature android:name="com.oculus.feature.BOUNDARYLESS_APP" android:required="true" />
   <!-- 场景识别：读取地板、墙和家具的位置，让恐龙从沙发后面、墙里走出来 -->
   <uses-permission android:name="com.oculus.permission.USE_SCENE" />
   <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" />

@@ -35,7 +35,7 @@
 
 | 素材 | 用在哪里 | 作者 / 来源 | 链接 | 授权 | 修改说明 |
 |---|---|---|---|---|---|
-| 霸王龙、三角龙、迷惑龙、剑龙、副栉龙、伶盗龙 3D 模型（带 Idle/Walk/Run/Attack 动画）（dino/src/main/assets/models/dinos/*.glb） | 恐龙博物馆 | Quaternius（Ultimate Animated Dinosaur Pack） | https://quaternius.com/ ；文件取自 CC0 镜像 https://github.com/shing1Sks/mimic/tree/main/games/dino/assets/dinos | CC0 1.0（公有领域） | 未修改，只把 raptor_velociraptor.glb 改名为 velociraptor.glb；运行时按真实体长缩放 |
+| 霸王龙、三角龙、迷惑龙、剑龙、副栉龙、伶盗龙 3D 模型（带 Idle/Walk/Run/Attack 动画）（dino/src/main/assets/models/dinos/*.glb） | 恐龙博物馆 | Quaternius（Ultimate Animated Dinosaur Pack） | https://quaternius.com/ ；文件取自 CC0 镜像 https://github.com/shing1Sks/mimic/tree/main/games/dino/assets/dinos | CC0 1.0（公有领域） | 改名 raptor_velociraptor.glb → velociraptor.glb；把网格节点和 Armature 的旋转/缩放烘焙进顶点和骨骼（不改外形和动画）；材质金属度改 0、粗糙度 0.8；另存一份去掉骨骼动画的静态版（static/，展台用）；运行时按真实体长缩放 |
 | 声音都在 dino/src/main/assets/audio/dino/。霸王龙吼叫、喘气、低吼（rex_roar1/2、rex_huff1、rex_growl1.wav） | 恐龙博物馆 | CaveboyTup，"T-rex Calls"（经上面镜像剪辑） | https://opengameart.org/content/t-rex-calls | CC0 1.0 | 由 OGG 转为 WAV（单声道 44.1 kHz） |
 | 伶盗龙叫声（raptor_call1.wav） | 恐龙博物馆 | CaveboyTup，"Small Dino Raspy Calls" | https://opengameart.org/content/small-dino-raspy-calls | CC0 1.0 | 由 OGG 转为 WAV |
 | 三角龙吼叫/哼声、植食恐龙叫声、呼吸声（trike_bellow1、trike_snort1、grazer_call1/2、breath.wav） | 恐龙博物馆 | rubberduck，"80 CC0 creature SFX #2" | https://opengameart.org/content/80-cc0-creture-sfx-2 | CC0 1.0 | 由 OGG 转为 WAV；运行时调低音调 |

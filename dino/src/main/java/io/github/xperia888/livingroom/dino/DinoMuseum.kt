@@ -2,7 +2,7 @@
 // 作用：恐龙博物馆模式的"总管"，每帧由 DinoActivity 调用。
 //
 // 孩子怎么玩（只用手，不用手柄）：
-//   1. 面前腰部高度有一个小展台，上面站着 6 只小恐龙模型（会动），下面有中英文名字；
+//   1. 面前腰部高度有一个小展台，上面站着 6 只小恐龙模型，下面有中英文名字；
 //   2. 用手碰一下某只小恐龙 → 真实大小的这种恐龙从沙发后面或者墙里走出来，
 //      走到你面前停下吼一声，旁边出现资料卡（名字、体长、体重、年代、3 条小知识）；
 //   3. 比大小：恐龙旁边立起一把尺子，标出"你有多高"和"恐龙臀部有多高"；
@@ -186,10 +186,10 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val e =
           Entity.create(
               listOf(
-                  Mesh(Uri.parse("apk:///" + s.model), MeshCollision.NoCollision),
+                  // 展台上的小恐龙用静态模型（不带骨骼动画），省性能
+                  Mesh(Uri.parse("apk:///" + s.staticModel), MeshCollision.NoCollision),
                   Transform(Pose(Vector3(0f, -20f, 0f))),
                   Scale(Vector3(MINI_LEN / s.modelLength)),
-                  Animated(System.currentTimeMillis() - (Math.random() * 3000).toLong(), 0f, PlaybackState.PLAYING, PlaybackType.LOOP, s.animIdle),
               )
           )
       minis += s to e

@@ -66,6 +66,10 @@ data class DinoSpecies(
     /** 名牌底色 */
     val color: Int,
 ) {
+  /** 不带骨骼动画的静态模型（展台上的小恐龙用），在 assets/models/dinos/static/ 下 */
+  val staticModel: String
+    get() = model.replace("models/dinos/", "models/dinos/static/")
+
   /** 真实大小时的缩放比例 */
   val realScale: Float
     get() = lengthM / modelLength

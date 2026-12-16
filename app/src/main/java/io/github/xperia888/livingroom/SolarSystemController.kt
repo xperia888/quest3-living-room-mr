@@ -91,6 +91,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     /** 碰撞球最小半径（米），小行星也要好抓 */
     private const val MIN_GRAB_RADIUS = 0.06f
+    /** 月球紧挨着地球，碰撞球小一点，免得抓地球时抓到月球 */
+    private const val MOON_GRAB_RADIUS = 0.028f
 
     private const val TAG_W = 0.16f
     private const val TAG_H = 0.05f
@@ -162,6 +164,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var cloudHeldDeg = 0f
     /** 当前显示的姿态（自转 / 手里转动 / 飞回途中） */
     var curRot = Quaternion()
+    /** 卫星（月球）绕着转的那颗行星 */
+    var parent: Body? = null
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -199,8 +203,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   // ---------------------------------------------------------------- 创建
 
   fun create() {
-    val all = listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS
-    val layouts = listOf(layout.sun) + layout.planets
+    val all = listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON
+    val layouts = listOf(layout.sun) + layout.planets + moonLayout()
     for ((i, b) in all.withIndex()) {
       val body = Body(layouts[i])
       val bmp = PlanetTextures.surface(activity, b, i + 1)
@@ -227,8 +231,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
                   Transform(Pose(Vector3(0f, -10f, 0f))),
                   Scale(Vector3(body.diameter)),
                   // 碰撞球（相对物体自身大小，会随 Scale 缩放）；Sphere 会被 ISDK 自动转换成抓取用的碰撞体
-                  Sphere(grabRadiusLocal(body.diameter)),
-                  IsdkSphereCollider(grabRadiusLocal(body.diameter)),
+                  Sphere(grabRadiusLocal(body.diameter, b.id == "moon")),
+                  IsdkSphereCollider(grabRadiusLocal(body.diameter, b.id == "moon")),
                   Grabbable(true, GrabbableType.PIVOT_Y),
               )
           )
@@ -302,13 +306,32 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       setVisible(e, false)
       messages[m] = e
     }
+    bodies.firstOrNull { it.body.id == "moon" }?.parent = bodies.firstOrNull { it.body.id == "earth" }
     orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
     rebuildOrbits()
     sunActivity = SunActivity(activity).also { it.create() }
   }
 
   /** IsdkSphereCollider 的半径是相对于物体自身（会随 Scale 一起缩放）。 */
-  private fun grabRadiusLocal(diameter: Float): Float = max(0.55f, MIN_GRAB_RADIUS / diameter)
+  private fun grabRadiusLocal(diameter: Float, small: Boolean = false): Float =
+      max(0.55f, (if (small) MOON_GRAB_RADIUS else MIN_GRAB_RADIUS) / diameter)
+
+  /**
+   * 月球：直径约为地球的 27%（真实比例），绕地球的距离压缩到伸手可分辨的程度；
+   * 绕地球一圈 12 秒，自转和公转同步（潮汐锁定），总是同一面朝着地球。
+   */
+  private fun moonLayout(): PlanetLayout {
+    val earth = layout.planets.first { it.body.id == "earth" }
+    return PlanetLayout(
+        body = SolarSystemCatalog.MOON,
+        diameter = max(0.016f, earth.diameter * 0.273f),
+        inspectDiameter = 0.13f,
+        orbitRadius = max(earth.diameter * 1.3f, 0.085f),
+        orbitSeconds = 12f,
+        spinSeconds = 12f,
+        startAngle = 0.7f,
+    )
+  }
 
   private fun quadMaterial(bmp: Bitmap): SceneMaterial =
       SceneMaterial(SceneTexture(bmp), AlphaMode.TRANSLUCENT, SceneMaterial.UNLIT_SHADER).apply {
@@ -533,6 +556,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   private fun orbitTarget(b: Body): Vector3 {
     if (b.body.isSun) return center
+    b.parent?.let { p ->
+      // 月球绕地球转（轨道面相对黄道倾斜约 5°），跟着地球在轨道上的位置走
+      val c = orbitTarget(p)
+      val r = b.layout.orbitRadius
+      return Vector3(c.x + cos(b.angle) * r, c.y + sin(b.angle) * r * 0.09f, c.z - sin(b.angle) * r)
+    }
     val r = b.layout.orbitRadius
     // 从上往下看是逆时针公转（和真实太阳系一样）
     return Vector3(center.x + cos(b.angle) * r, center.y, center.z - sin(b.angle) * r)
@@ -646,7 +675,10 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (!frozen) {
         if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
         // 自转不停，看起来一直在"活动"；被抓着时停止自转，由手来转
-        if (!heldNow) {
+        if (!heldNow && b.parent != null) {
+          // 潮汐锁定：月球转过的角度 = 绕地球转过的角度，始终同一面朝地球
+          b.spinDeg = (b.angle * 180f / PI.toFloat()) % 360f
+        } else if (!heldNow) {
           b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
           b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.92f)) % 360f
         }
@@ -794,7 +826,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             .filter { !hidden && (it.held || it.cardTimer > 0f) }
             .maxByOrNull { it.lastGrabTime }
     for (b in bodies) {
-      val showTag = !hidden && b !== cardBody
+      // 月球离地球很近，名字牌只在手靠近月球时显示，免得和地球的挡在一起
+      val showTag = !hidden && b !== cardBody && (b.parent == null || b.hovered)
       setVisible(b.tag, showTag)
       if (showTag) {
         val p = b.pos + UP * (b.diameter / 2f + 0.045f)

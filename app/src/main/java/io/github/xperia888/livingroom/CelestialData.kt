@@ -16,6 +16,7 @@ enum class SurfaceStyle {
   SATURN,
   URANUS,
   NEPTUNE,
+  MOON,
 }
 
 /** 一条中英双语小知识。 */
@@ -292,6 +293,36 @@ object SolarSystemCatalog {
           ),
               ),
       ),
+      )
+
+  /** 月球：地球唯一的天然卫星，绕地球转（orbitAu 填地球的距离，只用于判断"不是太阳"）。 */
+  val MOON =
+      CelestialBody(
+          id = "moon",
+          nameZh = "月球",
+          nameEn = "Moon",
+          radiusKm = 1737.4f,
+          orbitAu = 1f,
+          orbitPeriodDays = 27.32f,
+          rotationPeriodHours = 655.7f,
+          axialTiltDeg = 6.68f,
+          style = SurfaceStyle.MOON,
+          hasRings = false,
+          facts =
+              listOf(
+                  Fact(
+                      "月球绕地球转一圈大约 27 天，而且总是用同一面对着地球。",
+                      "The Moon goes around Earth about every 27 days, and always shows Earth the same side.",
+                  ),
+                  Fact(
+                      "月球上的暗色斑块叫“月海”，其实是很久以前火山熔岩凝固形成的平原，里面没有水。",
+                      "The dark patches on the Moon are called \"seas\", but they are old lava plains with no water.",
+                  ),
+                  Fact(
+                      "1969 年，宇航员第一次登上月球。月球上没有风，他们的脚印到现在可能还在。",
+                      "Astronauts first walked on the Moon in 1969. There is no wind there, so their footprints may still be there.",
+                  ),
+              ),
       )
 
   /** 木星半径，用于把行星大小归一化。 */

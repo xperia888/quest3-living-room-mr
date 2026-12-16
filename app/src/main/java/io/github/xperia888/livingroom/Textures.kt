@@ -61,6 +61,16 @@ object Textures {
           if (spots > 0.72f) c = scale(c, 0.75f) // 太阳黑子（简化）
           c
         }
+        SurfaceStyle.MOON -> {
+          // 浅灰色高地 + 大片暗色"月海" + 环形山
+          val n = fbm(x * 5, y * 5, z * 5, 5)
+          val maria = fbm(x * 1.6f + 7, y * 1.6f + 2, z * 1.6f, 3)
+          val crater = abs(fbm(x * 11 + 3, y * 11 + 3, z * 11 + 3, 3) - 0.5f)
+          var c = mix(rgb(0.52f, 0.51f, 0.49f), rgb(0.78f, 0.77f, 0.75f), n)
+          if (maria > 0.56f && y > -0.3f) c = scale(c, 0.62f)
+          if (crater < 0.035f) c = scale(c, 0.82f) else if (crater < 0.05f) c = scale(c, 1.08f)
+          c
+        }
         SurfaceStyle.MERCURY -> {
           val n = fbm(x * 4, y * 4, z * 4, 5)
           val crater = abs(fbm(x * 9 + 3, y * 9 + 3, z * 9 + 3, 3) - 0.5f)
@@ -337,6 +347,7 @@ object Textures {
   fun statsLine(b: CelestialBody): String {
     val d = String.format(java.util.Locale.US, "%,d", (b.radiusKm * 2).toInt())
     if (b.isSun) return "直径 $d km · 太阳系的中心 the center of the Solar System"
+    if (b.id == "moon") return "直径 $d km · 离地球约 38 万 km · 绕地球一圈约 27 天"
     val au = if (b.orbitAu < 10) String.format(java.util.Locale.US, "%.2f", b.orbitAu) else String.format(java.util.Locale.US, "%.1f", b.orbitAu)
     val year =
         if (b.orbitPeriodDays < 1000) "一年 ${b.orbitPeriodDays.toInt()} 天"

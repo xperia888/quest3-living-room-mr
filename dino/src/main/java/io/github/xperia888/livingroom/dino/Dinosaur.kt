@@ -66,6 +66,8 @@ class Dinosaur(
   var yaw: Float
     private set
 
+  /** 调试：用不带骨骼动画的静态模型（见 DinoDebug.kt） */
+  private val useStatic = DinoDebug.staticDinos
   private val exitPoint = entrance.start
   private val wallInward: Vector3? = entrance.inward
   private val path = ArrayDeque<Vector3>()
@@ -111,7 +113,7 @@ class Dinosaur(
     entity =
         Entity.create(
             listOf(
-                Mesh(Uri.parse("apk:///" + species.model), MeshCollision.NoCollision),
+                Mesh(Uri.parse("apk:///" + (if (useStatic) species.staticModel else species.model)), MeshCollision.NoCollision),
                 Transform(Pose(pos, rotation())),
                 Scale(Vector3(scale)),
             )
@@ -158,7 +160,7 @@ class Dinosaur(
   fun headPos(): Vector3 = pos + forward() * (front * 0.85f) + UP * (top * 0.85f)
 
   private fun play(track: Int, type: PlaybackType = PlaybackType.LOOP) {
-    if (track == curAnim) return
+    if (useStatic || track == curAnim) return
     curAnim = track
     entity.setComponent(Animated(System.currentTimeMillis(), 0f, PlaybackState.PLAYING, type, track))
   }

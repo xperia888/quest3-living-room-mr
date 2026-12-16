@@ -56,9 +56,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     private const val TAG = "DinoMuseum"
     private val UP = Vector3(0f, 1f, 0f)
 
-    /** 展台离眼睛的水平距离（米）、高度（眼高的比例，约等于腰部） */
-    private const val SHELF_DIST = 0.5f
-    private const val SHELF_HEIGHT_RATIO = 0.6f
+    /** 展台离眼睛的水平距离（米）、高度（眼高的比例，约在胸口和腰之间） */
+    private const val SHELF_DIST = 0.68f
+    private const val SHELF_HEIGHT_RATIO = 0.72f
     /** 小恐龙模型的长度（米）和间距 */
     private const val MINI_LEN = 0.12f
     private const val MINI_GAP = 0.135f

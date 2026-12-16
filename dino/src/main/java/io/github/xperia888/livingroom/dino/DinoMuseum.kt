@@ -158,6 +158,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private var shelfPos: Vector3? = null
   private var shelfYaw = 0f
   private var shelfDrift = 0f
+  /** 有恐龙时孩子离开展台去参观，展台留在原地；看不到展台太久才跟过来 */
+  private var shelfOutOfView = 0f
+  private var rulerSide = 0f
   private var shelfHidden = false
 
   // ---- 资料卡、尺子、标记、提示 ----
@@ -318,7 +321,14 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       while (dYaw > Math.PI) dYaw -= (2 * Math.PI).toFloat()
       while (dYaw < -Math.PI) dYaw += (2 * Math.PI).toFloat()
       val far = (targetPos - cur).length() > 0.35f || abs(dYaw) > Math.toRadians(40.0)
-      shelfDrift = if (far && !handNear) shelfDrift + dt else 0f
+      // 有恐龙、孩子走开去绕着恐龙看时，展台像博物馆的展台一样留在原地；
+      // 展台在视野外超过 10 秒（找不到它了）才跟过来
+      val headFlat = Vector3(head.t.x, cur.y, head.t.z)
+      val awayFromShelf = current != null && (cur - headFlat).length() > 1.0f
+      val toShelf = room.flat(cur - head.t)
+      shelfOutOfView = if (awayFromShelf && toShelf.dot(fwd) < 0.26f) shelfOutOfView + dt else 0f
+      val anchored = awayFromShelf && shelfOutOfView < 10f
+      shelfDrift = if (far && !handNear && !anchored) shelfDrift + dt else 0f
       // 当前位置在家具里面（例如房间刚读完）：马上抬上去
       liftAboveFurniture(cur, head)?.let { shelfPos = cur.lerp(it, 1f - exp(-6f * dt)) }
       if (shelfDrift > 1.5f) {
@@ -615,13 +625,17 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       ruler?.destroy()
       ruler = TextQuad(uri("ruler"), DinoVisuals.RULER_W, rulerH, DinoVisuals.ruler(rulerH), bottomAnchored = true)
       rulerFor = d
+      rulerSide = 0f
     }
     val r = ruler!!
     // 尺子立在恐龙前半身旁边、靠孩子的一侧
     val f = Vector3(sin(d.yaw), 0f, cos(d.yaw))
     val side0 = Vector3(-f.z, 0f, f.x)
     val toUser = room.flat(head.t - d.pos)
-    val side = if (side0.dot(toUser) >= 0f) side0 else -side0
+    // 尺子放在靠孩子的一侧；孩子绕到另一边走远一点才换边（不来回跳）
+    val dSide = side0.dot(toUser)
+    if (rulerSide == 0f || dSide * rulerSide < -0.4f) rulerSide = if (dSide >= 0f) 1f else -1f
+    val side = side0 * rulerSide
     var base = Vector3(d.pos.x, room.floorY, d.pos.z) + f * (d.front * 0.3f) + side * (d.halfWidth + 0.35f)
     // 大恐龙的身体可能在墙外面：尺子要放在房间里面（否则会被墙挡住），往孩子这边挪
     var steps = 0

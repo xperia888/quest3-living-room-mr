@@ -75,6 +75,9 @@ class Dinosaur(
   private var idleTimer = 4f
   private var murmurTimer = 6f
   private var reactCooldown = 0f
+  /** 孩子绕着恐龙走动参观时，恐龙站着不动：记录孩子上次站定的位置和站定了多久 */
+  private var userAnchor: Vector3? = null
+  private var userStill = 0f
   private var stepTimer = 0f
   private var faceTarget: Vector3? = null
   private var curAnim = -1
@@ -216,6 +219,14 @@ class Dinosaur(
   fun tick(dt: Float, user: Vector3, frozen: Boolean) {
     if (state == State.GONE) return
     reactCooldown = max(0f, reactCooldown - dt)
+    val uf = Vector3(user.x, room.floorY, user.z)
+    val anchor = userAnchor
+    if (anchor == null || (uf - anchor).length() > 0.3f) {
+      userAnchor = uf
+      userStill = 0f
+    } else {
+      userStill += dt
+    }
     stateTimer -= dt
     if (frozen && state != State.LEAVE) {
       play(species.animIdle)
@@ -250,7 +261,11 @@ class Dinosaur(
           murmurTimer = 9f + Random.nextFloat() * 8f
           species.murmurs.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id) }
         }
-        if (idleTimer <= 0f) startWander(user)
+        // 孩子在走动（绕着看）或者站得离恐龙很近时，恐龙站着不动，方便从各个角度看；
+        // 孩子站定 8 秒以上、离恐龙有一段距离，它才会走两步
+        if (idleTimer <= 0f) {
+          if (userStill > 8f && distanceToBody(uf) > 1.5f) startWander(user) else idleTimer = 2f
+        }
       }
       State.WANDER -> {
         if (walkPath(dt, species.walkSpeed * 0.7f * ratio.coerceAtLeast(0.35f))) {

@@ -627,7 +627,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun updateRuler(head: Pose, dt: Float, hands: List<Vector3>) {
     val d = current
-    val show = rulerOn && d != null && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
+    val show = rulerOn && d != null && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.FLEE || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
     if (!show) {
       ruler?.show(false)
       youMark.show(false)

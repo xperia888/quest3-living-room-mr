@@ -54,7 +54,7 @@ data class DinoSpecies(
     val factsZh: List<String>,
     val factsEn: List<String>,
     // ---- 行为 ----
-    /** 走路速度（米/秒，真实大小时） */
+    /** 走路速度（米/秒，真实大小时）：和走路动画的步幅对上，脚才不会在地上"滑" */
     val walkSpeed: Float,
     val roars: List<DinoCall>,
     /** 平时偶尔发出的小声音（喘气、哼哼） */
@@ -160,7 +160,7 @@ object DinoCatalog {
                   "It lived at the same time and place as T. rex.",
                   "Its beak, like a parrot's, could snip tough plants.",
               ),
-          walkSpeed = 1.0f,
+          walkSpeed = 1.26f,
           roars = listOf(DinoCall("trike_bellow1.wav", pitch = 0.8f)),
           murmurs = listOf(DinoCall("trike_snort1.wav", pitch = 0.85f, volume = 0.7f), DinoCall("breath.wav", pitch = 0.7f, volume = 0.6f)),
           heavySteps = true,
@@ -205,7 +205,7 @@ object DinoCatalog {
                   "Its name means \"earthquake-god lizard\" – the ground seemed to shake when it walked.",
                   "A single bone of its neck was over 1 m long – taller than many kids!",
               ),
-          walkSpeed = 1.0f,
+          walkSpeed = 1.42f,
           roars = listOf(DinoCall("grazer_call1.wav", pitch = 0.5f), DinoCall("grazer_call2.wav", pitch = 0.45f)),
           murmurs = listOf(DinoCall("breath.wav", pitch = 0.5f, volume = 0.7f)),
           heavySteps = true,
@@ -250,7 +250,7 @@ object DinoCatalog {
                   "Four sharp spikes on its tail kept it safe.",
                   "Stegosaurus lived longer before T. rex than T. rex lived before us!",
               ),
-          walkSpeed = 0.8f,
+          walkSpeed = 1.0f,
           roars = listOf(DinoCall("grazer_call2.wav", pitch = 0.7f)),
           murmurs = listOf(DinoCall("trike_snort1.wav", pitch = 1.0f, volume = 0.6f)),
           heavySteps = true,
@@ -258,48 +258,48 @@ object DinoCatalog {
           color = 0xFF7A5A2E.toInt(),
       )
 
-  val ANKYLOSAURUS =
+  val SAUROPELTA =
       DinoSpecies(
-          id = "ankylosaurus",
-          nameZh = "甲龙",
-          nameEn = "Ankylosaurus",
-          scientific = "Ankylosaurus magniventris",
-          model = "models/dinos/ankylosaurus.glb",
+          id = "sauropelta",
+          nameZh = "蜥结龙",
+          nameEn = "Sauropelta",
+          scientific = "Sauropelta edwardsorum",
+          model = "models/dinos/sauropelta.glb",
           animIdle = 0,
           animWalk = 3,
           animRun = 3,
           animRoar = 1,
-          modelLength = 7.00f,
-          modelTop = 2.76f,
-          modelHip = 1.62f,
-          modelWidth = 1.88f,
-          modelFront = 2.15f,
-          modelBack = 4.85f,
-          lengthM = 7f,
-          lengthText = "约 6～8 米",
-          weightText = "约 5～8 吨",
-          eraZh = "白垩纪晚期，约 6800 万～6600 万年前",
-          eraEn = "Late Cretaceous, 68–66 million years ago",
-          placeZh = "北美洲",
+          modelLength = 5.50f,
+          modelTop = 1.47f,
+          modelHip = 1.02f,
+          modelWidth = 1.77f,
+          modelFront = 1.91f,
+          modelBack = 3.59f,
+          lengthM = 5.5f,
+          lengthText = "约 5～6 米",
+          weightText = "约 1.5 吨",
+          eraZh = "白垩纪早期，约 1 亿 1500 万～1 亿 1000 万年前",
+          eraEn = "Early Cretaceous, about 115–110 million years ago",
+          placeZh = "北美洲（美国）",
           dietZh = "吃植物",
           dietEn = "Plant-eater",
           factsZh =
               listOf(
-                  "尾巴末端有一个骨头做的大锤子，甩起来能保护自己。",
-                  "背上长满了骨板和尖刺，像穿着一身盔甲，连眼皮上都有骨片。",
-                  "它和霸王龙生活在同一个时代、同一个地方。",
+                  "名字的意思是\"蜥蜴盾牌\"：背上长满骨板，像披着一身盔甲。",
+                  "脖子和肩膀两边有一排长长的尖刺，用来保护自己。",
+                  "它是甲龙的亲戚，但尾巴上没有骨锤；尾巴很长，差不多占身体的一半。",
               ),
           factsEn =
               listOf(
-                  "A big bony club at the end of its tail, swung like a hammer.",
-                  "Covered in bony plates and spikes like armour – even its eyelids!",
-                  "It lived at the same time and place as T. rex.",
+                  "Its name means \"lizard shield\": bony plates cover its back like armour.",
+                  "Long spikes along its neck and shoulders kept it safe.",
+                  "A cousin of Ankylosaurus, but with no tail club – its tail is about half its length.",
               ),
           walkSpeed = 0.8f,
-          roars = listOf(DinoCall("grazer_call1.wav", pitch = 0.65f)),
-          murmurs = listOf(DinoCall("trike_snort1.wav", pitch = 0.9f, volume = 0.6f), DinoCall("breath.wav", pitch = 0.8f, volume = 0.6f)),
+          roars = listOf(DinoCall("grazer_call1.wav", pitch = 0.75f)),
+          murmurs = listOf(DinoCall("trike_snort1.wav", pitch = 1.0f, volume = 0.6f), DinoCall("breath.wav", pitch = 0.9f, volume = 0.6f)),
           heavySteps = true,
-          stepsPerMeter = 0.9f,
+          stepsPerMeter = 1.1f,
           color = 0xFF4E6B4A.toInt(),
       )
 
@@ -340,7 +340,7 @@ object DinoCatalog {
                   "A curved claw on each foot, about 6.5 cm long.",
                   "Much smaller than in movies: only about half a metre tall at the hips.",
               ),
-          walkSpeed = 1.0f,
+          walkSpeed = 0.9f,
           roars = listOf(DinoCall("raptor_call1.wav")),
           murmurs = listOf(DinoCall("raptor_call1.wav", pitch = 1.2f, volume = 0.5f)),
           heavySteps = false,
@@ -350,5 +350,5 @@ object DinoCatalog {
       )
 
   /** 展台上从左到右的顺序 */
-  val ALL = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, ANKYLOSAURUS, VELOCIRAPTOR)
+  val ALL = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR)
 }

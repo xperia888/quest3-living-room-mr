@@ -44,6 +44,8 @@ class Dinosaur(
     ENTER,
     ARRIVE_ROAR,
     IDLE,
+    /** 小恐龙：孩子走得太近，赶紧跑开几步 */
+    FLEE,
     WANDER,
     REACT,
     LEAVE,
@@ -78,6 +80,7 @@ class Dinosaur(
   /** 孩子绕着恐龙走动参观时，恐龙站着不动：记录孩子上次站定的位置和站定了多久 */
   private var userAnchor: Vector3? = null
   private var userStill = 0f
+  private var fleeCooldown = 0f
   private var stepTimer = 0f
   private var faceTarget: Vector3? = null
   private var curAnim = -1
@@ -104,7 +107,7 @@ class Dinosaur(
           "triceratops" -> 2.30f to 2.23f
           "sauroposeidon" -> 3.23f to 2.23f
           "stegosaurus" -> 2.33f to 2.23f
-          "ankylosaurus" -> 2.27f to 2.23f
+          "sauropelta" -> 2.03f to 2.23f
           else -> 1.23f to 2.23f
         }
     walkCycle = w
@@ -219,6 +222,7 @@ class Dinosaur(
   fun tick(dt: Float, user: Vector3, frozen: Boolean) {
     if (state == State.GONE) return
     reactCooldown = max(0f, reactCooldown - dt)
+    fleeCooldown = max(0f, fleeCooldown - dt)
     val uf = Vector3(user.x, room.floorY, user.z)
     val anchor = userAnchor
     if (anchor == null || (uf - anchor).length() > 0.3f) {
@@ -253,6 +257,10 @@ class Dinosaur(
         }
       }
       State.IDLE -> {
+        if (maybeFlee(uf)) {
+          entity.setComponent(Transform(Pose(pos, rotation())))
+          return
+        }
         play(species.animIdle)
         turnTowards(faceTarget, dt)
         idleTimer -= dt
@@ -267,8 +275,23 @@ class Dinosaur(
           if (userStill > 8f && distanceToBody(uf) > 1.5f) startWander(user) else idleTimer = 2f
         }
       }
+      State.FLEE -> {
+        if (walkPath(dt, species.walkSpeed * 1.8f * ratio.coerceAtLeast(0.35f), allowBackTurn = true) || stateTimer < 0f) {
+          // 跑到安全的地方，转回来看着孩子
+          path.clear()
+          state = State.IDLE
+          idleTimer = 4f
+          faceTarget = uf
+          fleeCooldown = 1.0f
+          play(species.animIdle)
+        }
+      }
       State.WANDER -> {
-        if (walkPath(dt, species.walkSpeed * 0.7f * ratio.coerceAtLeast(0.35f))) {
+        if (maybeFlee(uf)) {
+          entity.setComponent(Transform(Pose(pos, rotation())))
+          return
+        }
+        if (walkPath(dt, species.walkSpeed * ratio.coerceAtLeast(0.35f))) {
           state = State.IDLE
           idleTimer = 6f + Random.nextFloat() * 6f
           // 一半的时候侧身给孩子看（看得到整个身体），一半转向孩子
@@ -290,6 +313,31 @@ class Dinosaur(
       State.GONE -> return
     }
     entity.setComponent(Transform(Pose(pos, rotation())))
+  }
+
+  /** 小恐龙（体长 3 米以下）：孩子离它不到 1 米就转身跑开 1.5～2 米，再回头看 */
+  private fun maybeFlee(user: Vector3): Boolean {
+    if (length >= 3f || fleeCooldown > 0f) return false
+    if (distanceToBody(user) > 1.0f) return false
+    val away = room.flat(pos - user)
+    val side = Vector3(-away.z, 0f, away.x)
+    for (deg in listOf(0f, 35f, -35f, 70f, -70f, 110f, -110f)) {
+      val r = Math.toRadians(deg.toDouble()).toFloat()
+      val dir = away * cos(r) + side * sin(r)
+      val p = pos + dir * (1.5f + Random.nextFloat() * 0.5f)
+      if (!room.isFree(p.x, p.z, halfWidth * 0.8f)) continue
+      if ((p - user).length() < (pos - user).length() + 0.5f) continue
+      path.clear()
+      path.add(p)
+      state = State.FLEE
+      stateTimer = 3f
+      faceTarget = null
+      play(species.animRun)
+      species.murmurs.randomOrNull()?.let { sounds.play(it.copy(pitch = it.pitch * 1.15f), headPos(), 1f, "mouth-" + species.id) }
+      return true
+    }
+    fleeCooldown = 1.0f
+    return false
   }
 
   private fun roar() {

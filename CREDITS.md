@@ -40,7 +40,7 @@
 | 剑龙 3D 模型（stegosaurus.glb） | 恐龙博物馆 | PAndras（Sketchfab） | https://sketchfab.com/3d-models/b2545ed6031e49939b823b1c8435989e | CC BY 4.0 | 同上 |
 | 伶盗龙 3D 模型（velociraptor.glb） | 恐龙博物馆 | Tomas Ibar（Sketchfab） | https://sketchfab.com/3d-models/b227da6c817043ab9a249dbbd127db67 | CC BY 4.0 | 同上 |
 | 长脖子蜥脚类恐龙 3D 模型（原名 Paluxysaurus，现归入波塞冬龙 Sauroposeidon）（paluxysaurus.glb） | 恐龙博物馆 | Julian Johnson-Mortimer（Sketchfab） | https://sketchfab.com/3d-models/afb6b5c7221b4f43a40762cdd9cdf90c | CC BY 4.0 | 同上；运行时放大到约 27 米 |
-| 甲龙 3D 模型（ankylosaurus.glb） | 恐龙博物馆 | InaLaAtzu（Sketchfab） | https://sketchfab.com/3d-models/163daf7cc0664671b017ea874766e809 | CC BY 4.0 | 同上 |
+| 蜥结龙 3D 模型（sauropelta.glb） | 恐龙博物馆 | Julian Johnson-Mortimer（Sketchfab） | https://sketchfab.com/3d-models/da2bc6ed57404f9f8ed56a975d674b2a | CC BY 4.0 | 同上 |
 | 上面 6 个模型的骨骼绑定和待机/吼叫/吃东西/走路动画 | 恐龙博物馆 | Vincent Serpico，dino-pals 项目（程序化 Blender 绑定流程） | https://github.com/VincentAZ/dino-pals （文件在 web/public/assets/dinos/） | 代码 MIT；模型仍按各自作者的 CC BY 4.0 | 同上 |
 | 声音都在 dino/src/main/assets/audio/dino/。霸王龙吼叫、喘气、低吼（rex_roar1/2、rex_huff1、rex_growl1.wav） | 恐龙博物馆 | CaveboyTup，"T-rex Calls"（经上面镜像剪辑） | https://opengameart.org/content/t-rex-calls | CC0 1.0 | 由 OGG 转为 WAV（单声道 44.1 kHz） |
 | 伶盗龙叫声（raptor_call1.wav） | 恐龙博物馆 | CaveboyTup，"Small Dino Raspy Calls" | https://opengameart.org/content/small-dino-raspy-calls | CC0 1.0 | 由 OGG 转为 WAV |
@@ -49,11 +49,11 @@
 | 脚步声（stomp2.wav） | 恐龙博物馆 | rubberduck，"80 CC0 creature SFX #2" | https://opengameart.org/content/80-cc0-creture-sfx-2 | CC0 1.0 | 由 OGG 转为 WAV |
 | 资料卡、名牌、按钮、尺子、提示牌 | 恐龙博物馆 | 本项目代码程序化生成（dino 模块 DinoVisuals.kt） | — | 自有 | 无第三方素材 |
 
-恐龙模型的修改：从 dino-pals 下载的 GLB 去掉了低精度（LOD1）网格，解开 Draco 网格压缩，把 KTX2 贴图转成 JPEG/PNG，重新归一化蒙皮权重，并把接缝处同一位置的顶点统一成相同的骨骼权重（否则动起来皮肤会裂开）；逐帧调整根骨骼高度，让待机、吼叫、走路时脚掌都踩在地面上，材质金属度改 0；皮肤粗糙度统一改成 0.93、去掉粗糙度贴图（原来太亮，像塑料）；另存一份只用低精度网格、贴图缩到 256 像素、不带骨骼动画的静态版（static/，展台上的小恐龙用）。外形和动画没有改动，运行时按真实体长缩放。
+恐龙模型的修改：从 dino-pals 下载的 GLB 去掉了低精度（LOD1）网格，解开 Draco 网格压缩，把 KTX2 贴图转成 JPEG/PNG，重新归一化蒙皮权重，并把接缝处同一位置的顶点统一成相同的骨骼权重（否则动起来皮肤会裂开）；逐帧调整根骨骼高度，让待机、吼叫、走路时脚掌都踩在地面上；霸王龙吼叫时下巴张得更大；三角龙左后腿的小腿和脚掌不跟着转（原模型这只脚的形状和骨骼对不上，转起来会扭成一片），材质金属度改 0；皮肤粗糙度统一改成 0.93、去掉粗糙度贴图（原来太亮，像塑料）；另存一份只用低精度网格、贴图缩到 256 像素、不带骨骼动画的静态版（static/，展台上的小恐龙用）。外形和动画没有改动，运行时按真实体长缩放。
 
 恐龙的体长、体重、年代、产地取常见科普数值（不同研究估计有出入，所以写"约"），参考：
 - 美国自然历史博物馆、伦敦自然历史博物馆的恐龙介绍页（Natural History Museum "Dino Directory"）
-- 维基百科对应条目（Tyrannosaurus、Triceratops、Sauroposeidon、Stegosaurus、Ankylosaurus、Velociraptor）及其引用的研究
+- 维基百科对应条目（Tyrannosaurus、Triceratops、Sauroposeidon、Stegosaurus、Sauropelta、Velociraptor）及其引用的研究
 
 ## 软件与 SDK
 

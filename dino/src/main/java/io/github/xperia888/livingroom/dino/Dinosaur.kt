@@ -125,8 +125,8 @@ class Dinosaur(
     var spot: Vector3
     val inward = entrance.inward
     if (inward != null) {
-      // 从墙里出来：鼻子至少伸进墙里 1.1 米（房间小时离孩子近一点，但不少于 0.7 米）
-      val nose = min(wantNose, entrance.wallDepth - 1.1f).coerceAtLeast(0.7f)
+      // 站在孩子正前方：鼻子至少伸进墙里 1.1 米（房间小时离孩子近一点，但在展台外面，不少于 1.0 米）
+      val nose = min(wantNose, entrance.wallDepth - 1.1f).coerceAtLeast(1.0f)
       spot = u - inward * (nose + front)
     } else {
       spot = u - toUser * (wantNose + front)

@@ -63,7 +63,13 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     private const val MINI_LEN = 0.12f
     private const val MINI_GAP = 0.135f
     /** 手碰到小恐龙/按钮的距离（米）。手的位置大约在手掌中心，所以留得宽一点。 */
-    private const val TOUCH_R = 0.075f
+    private const val TOUCH_R = 0.10f
+    /** 手靠近到这个距离，小恐龙就放大一点，告诉孩子"要选它了" */
+    private const val HOVER_R = 0.20f
+    /** 小恐龙：手伸进去停这么久（秒）才算选中（防止手扫过时误选） */
+    private const val MINI_DWELL = 0.12f
+    /** 按钮：要停更久，防止伸手拿小恐龙时顺手碰到 */
+    private const val BTN_DWELL = 0.35f
     /** 手离恐龙身体多近算"摸到"（米） */
     private const val DINO_TOUCH = 0.12f
     /** 资料卡显示多久（秒） */
@@ -175,6 +181,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   // ---- 手 ----
   private val handInside = HashMap<String, Boolean>()
+  /** 手在某个目标里停留了多久（秒）；-1 = 还没"解锁"（手得先离开一次） */
+  private val dwell = HashMap<String, Float>()
+  /** 手正靠近的小恐龙（放大提示） */
+  private var hoverMini = -1
+  private var tickDt = 0f
   private var touchCooldown = 0f
   private var avatarEntity: Entity? = null
 
@@ -244,6 +255,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val dt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
     lastNanos = now
     elapsed += dt
+    tickDt = dt
 
     val head = activity.scene.getViewerPose()
     if (head.t.y < 0.3f && elapsed < 3f) return
@@ -353,9 +365,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     return miniPos(i) + UP * (s.modelTop * MINI_LEN / s.modelLength * 0.5f)
   }
 
-  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.1f + UP * -0.085f - shelfForward() * 0.01f
+  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.12f + UP * -0.10f - shelfForward() * 0.01f
 
-  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.1f + UP * -0.085f - shelfForward() * 0.01f
+  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.12f + UP * -0.10f - shelfForward() * 0.01f
 
   private fun layoutShelf(head: Pose) {
     val hidden = shelfHidden
@@ -370,7 +382,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val side = Vector3(-toUser.z, 0f, toUser.x)
       val look = (side * 0.8f + toUser * 0.6f).normalize()
       val sel = s == selected
-      val sc = MINI_LEN / s.modelLength * (if (sel) 1.15f else 1f)
+      val sc = MINI_LEN / s.modelLength * (if (sel) 1.15f else 1f) * (if (i == hoverMini) 1.3f else 1f)
       e.setComponent(Transform(Pose(p, Quaternion.lookRotationAroundY(look))))
       e.setComponent(Scale(Vector3(sc)))
       val t = tags[i]
@@ -422,32 +434,61 @@ class DinoMuseum(private val activity: AppSystemActivity) {
         emptyList()
       }
 
-  /** "手刚伸进去"才算一次触碰（一直放着不会重复触发） */
-  private fun touched(key: String, center: Vector3, radius: Float, hands: List<Vector3>): Boolean {
+  /**
+   * 手伸进目标、并停留 [hold] 秒才算一次触碰；一直放着不会重复触发，手要先离开再伸进来。
+   * 刚看到时如果手已经在里面，也要先离开一次（防止启动时误触）。
+   */
+  private fun touched(key: String, center: Vector3, radius: Float, hands: List<Vector3>, hold: Float = 0f): Boolean {
     val inside = hands.any { (it - center).length() < radius }
-    // 第一次看到时当作"已经在里面"：手必须先离开、再伸进来才算触碰
-    val was = handInside[key] ?: true
-    handInside[key] = inside
-    return inside && !was
+    val t = dwell[key] ?: (if (inside) -1f else 0f)
+    if (!inside) {
+      dwell[key] = 0f
+      return false
+    }
+    if (t < 0f) return false
+    val nt = t + tickDt
+    if (nt >= hold) {
+      dwell[key] = -1f
+      return true
+    }
+    dwell[key] = nt
+    return false
   }
 
   private fun handleTouches(head: Pose, hands: List<Vector3>) {
-    if (hands.isEmpty()) return
+    if (hands.isEmpty()) {
+      hoverMini = -1
+      return
+    }
+    // 离手最近的那只小恐龙（只认这一只，不会因为挨得近而选错）
+    var best = -1
+    var bestD = Float.MAX_VALUE
     for (i in minis.indices) {
-      if (touched("mini$i", miniCenter(i), TOUCH_R, hands) && touchCooldown <= 0f) {
+      val c = miniCenter(i)
+      val d = hands.minOf { (it - c).length() }
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    hoverMini = if (bestD < HOVER_R) best else -1
+    for (i in minis.indices) {
+      val hit = touched("mini$i", miniCenter(i), TOUCH_R, if (i == best) hands else emptyList(), MINI_DWELL)
+      if (hit && touchCooldown <= 0f) {
         touchCooldown = 1.0f
         summon(minis[i].first, head)
         return
       }
     }
-    if (touched("size", sizeBtnPos(), TOUCH_R * 0.85f, hands) && touchCooldown <= 0f) {
+    val nearMini = bestD < TOUCH_R
+    if (touched("size", sizeBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
       touchCooldown = 1.0f
       realSize = !realSize
       sizeBtn.set(sizeButtonBitmap())
       selected?.let { summon(it, head, force = true) }
       return
     }
-    if (current != null && touched("bye", byeBtnPos(), TOUCH_R * 0.85f, hands) && touchCooldown <= 0f) {
+    if (current != null && touched("bye", byeBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
       touchCooldown = 1.0f
       dismiss()
       return
@@ -489,7 +530,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val scale = scaleFor(s)
     val top = s.modelTop * scale
     val half = s.modelLength * scale / 2f
-    val fwd = room.flat(head.forward())
+    // 恐龙出现在展台正前方（展台朝向 = 孩子面对的方向）
+    val fwd = if (shelfPos != null) shelfForward() else room.flat(head.forward())
     val user = Vector3(head.t.x, room.floorY, head.t.z)
     val entrance = room.chooseEntrance(user, fwd, top, half, s.modelFront * scale, preferCouch = top < 1.3f)
     Log.i(TAG, "summon ${s.id} scale=$scale top=$top ${entrance.kindZh}")

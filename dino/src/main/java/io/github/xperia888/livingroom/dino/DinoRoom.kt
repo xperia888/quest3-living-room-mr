@@ -247,17 +247,23 @@ class DinoRoom(private val activity: AppSystemActivity) {
    * @param halfLength 恐龙身长的一半（米）
    * @param front 恐龙原点到鼻子尖的距离（米）：出生点要让鼻子也藏在墙/沙发后面
    */
+  /**
+   * 恐龙从哪里出来。不管从哪里出来，最后都站在孩子**正前方**（[forward] 方向，也就是展台对着的方向），
+   * 返回的 Entrance.inward = -forward、wallDepth = 孩子正前方到墙的距离。
+   */
   fun chooseEntrance(user: Vector3, forward: Vector3, hideHeight: Float, halfLength: Float, front: Float, preferCouch: Boolean): Entrance {
     val u = Vector3(user.x, floorY, user.z)
+    val back = Vector3(-forward.x, 0f, -forward.z)
+    val ahead = if (hasRoom) distanceToWall(u, forward) else 8f
     if (hasRoom) {
-      // 1) 能藏住恐龙的沙发/柜子/桌子：恐龙从它后面走出来
+      // 1) 正前方有能藏住恐龙的沙发/柜子：恐龙从它后面绕出来
       if (preferCouch) {
         val candidates =
             furniture
                 .filter { it.top - floorY >= hideHeight * 0.9f }
                 .filter {
                   val d = Vector3(it.cx, floorY, it.cz) - u
-                  d.length() in 1.2f..6f && d.normalize().dot(forward) > -0.2f
+                  d.length() in 1.2f..6f && d.normalize().dot(forward) > 0.8f
                 }
                 .sortedBy { box ->
                   val d = Vector3(box.cx, floorY, box.cz) - u
@@ -266,48 +272,44 @@ class DinoRoom(private val activity: AppSystemActivity) {
                 }
         for (box in candidates) {
           val toBox = Vector3(box.cx - u.x, 0f, box.cz - u.z).normalize()
-          // 沙发"后面"：从孩子看过去，沙发远端再往后一点
           val depth = abs(toBox.x) * (box.maxX - box.minX) / 2f + abs(toBox.z) * (box.maxZ - box.minZ) / 2f
           val behind = Vector3(box.cx, floorY, box.cz) + toBox * (depth + halfLength + 0.25f)
-          // 走到沙发侧面再出来：往左右找一边是空地的
           val side = Vector3(-toBox.z, 0f, toBox.x)
           val sideExtent = abs(side.x) * (box.maxX - box.minX) / 2f + abs(side.z) * (box.maxZ - box.minZ) / 2f
           for (sgn in listOf(1f, -1f)) {
             val out = Vector3(box.cx, floorY, box.cz) + side * (sgn * (sideExtent + halfLength * 0.6f + 0.3f)) - toBox * 0.3f
             if (isFree(out.x, out.z, 0.2f)) {
-              return Entrance(behind, out, "从${labelZh(box.label)}后面走出来")
+              return Entrance(behind, out, "从${labelZh(box.label)}后面走出来", back, ahead)
             }
           }
         }
       }
-      // 2) 从墙里走出来：选孩子面前（或侧面）离得够远的墙
-      // 选墙：一定要在孩子能看到的方向（面前或侧面，不要背后），其次离得远一点（恐龙有地方走出来）
-      fun towardWall(w: WallInfo): Float {
-        // 孩子到墙上最近一点的方向
-        val rel = u - w.center
-        val along = rel.dot(w.right).coerceIn(-w.width / 2f, w.width / 2f)
-        val p = w.center + w.right * along
-        return Vector3(p.x - u.x, 0f, p.z - u.z).normalize().dot(forward)
-      }
-      val usable = walls.filter { (u - it.center).dot(it.inward) > 1.2f }
-      val wall =
-          (usable.filter { towardWall(it) > 0.3f }.ifEmpty { usable.filter { towardWall(it) > -0.2f } }.ifEmpty { usable })
-              .maxByOrNull { w -> towardWall(w) * 3f + min((u - w.center).dot(w.inward), 3f) }
-      if (wall != null) {
-        // 墙上离孩子最近的点（限制在墙的宽度内）
-        val rel = u - wall.center
-        val along = rel.dot(wall.right).coerceIn(-wall.width / 2f + 0.4f, wall.width / 2f - 0.4f)
-        val onWall = Vector3(wall.center.x, floorY, wall.center.z) + wall.right * along
-        val start = onWall - wall.inward * (front + 0.4f)
-        val reveal = onWall + wall.inward * 0.8f
-        val depth = (u - wall.center).dot(wall.inward)
-        return Entrance(start, reveal, "从墙里走出来", wall.inward, depth)
+      // 2) 从正前方的墙里走出来
+      if (ahead < 7.5f) {
+        val start = u + forward * (ahead + front + 0.4f)
+        val reveal = u + forward * max(ahead - 0.8f, 1.2f)
+        return Entrance(start, reveal, "从前面的墙里走出来", back, ahead)
       }
     }
-    // 3) 没有房间数据：从正前方远处走过来
+    // 3) 前面很空或没有房间数据：从正前方远处走过来
     val start = u + forward * (7f + halfLength)
     val reveal = u + forward * 4f
-    return Entrance(start, reveal, "从远处走过来")
+    return Entrance(start, reveal, "从远处走过来", back, ahead)
+  }
+
+  /** 从 p 沿 dir（水平）走多远会碰到墙；没碰到返回 8 米 */
+  private fun distanceToWall(p: Vector3, dir: Vector3): Float {
+    var best = 8f
+    for (w in walls) {
+      val denom = dir.dot(w.inward)
+      if (denom > -0.05f) continue // 墙背对着我们，或者和视线平行
+      val t = (w.center - p).dot(w.inward) / denom
+      if (t <= 0f || t >= best) continue
+      val hit = p + dir * t
+      if (abs((hit - w.center).dot(w.right)) > w.width / 2f + 0.05f) continue
+      best = t
+    }
+    return best
   }
 
   private fun labelZh(label: String): String =

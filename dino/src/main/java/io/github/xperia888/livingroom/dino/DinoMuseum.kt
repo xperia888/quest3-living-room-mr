@@ -1,4 +1,4 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoMuseum.kt
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoMuseum.kt
 // 作用：恐龙博物馆模式的"总管"，每帧由 DinoActivity 调用。
 //
 // 孩子怎么玩（只用手，不用手柄）：
@@ -38,7 +38,6 @@ import com.meta.spatial.toolkit.Scale
 import com.meta.spatial.toolkit.Transform
 import com.meta.spatial.toolkit.Visible
 import com.meta.spatial.toolkit.getAbsoluteTransform
-import io.github.xperia888.livingroom.BreakReminder
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil

@@ -1,4 +1,4 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoVisuals.kt
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoVisuals.kt
 // 作用：恐龙博物馆里的"文字牌"：名牌、资料卡、按钮、量身高的尺子、提示牌。
 //   - 都是用 Android Canvas 画在 Bitmap 上，再贴到一块平面（quad）上；
 //   - 贴图用"上传像素"的方式创建（和太阳系一样），避免有的 Bitmap 贴图显示成白色方块；

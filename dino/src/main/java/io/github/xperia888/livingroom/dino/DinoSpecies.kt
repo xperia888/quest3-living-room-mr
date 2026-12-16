@@ -1,4 +1,4 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoSpecies.kt
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoSpecies.kt
 // 作用：恐龙博物馆里每种恐龙的资料：
 //   - 模型文件、动画编号、模型本身的尺寸（用来换算成真实大小）；
 //   - 真实的体长、体重、年代、产地、食性；

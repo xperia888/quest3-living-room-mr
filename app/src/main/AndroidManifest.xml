@@ -47,26 +47,5 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
-
-    <!-- 恐龙博物馆模式：应用库里单独一个图标"恐龙博物馆"。
-         taskAffinity 不同，这样和太阳系是两个独立的任务，互不干扰。 -->
-    <activity
-      android:name=".dino.DinoActivity"
-      android:label="@string/dino_app_name"
-      android:taskAffinity="io.github.xperia888.livingroom.dino"
-      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
-      android:launchMode="singleTask"
-      android:screenOrientation="landscape"
-      android:excludeFromRecents="false"
-      android:configChanges="screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode"
-      android:exported="true"
-    >
-      <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
-      <intent-filter>
-        <action android:name="android.intent.action.MAIN" />
-        <category android:name="com.oculus.intent.category.VR" />
-        <category android:name="android.intent.category.LAUNCHER" />
-      </intent-filter>
-    </activity>
   </application>
 </manifest>

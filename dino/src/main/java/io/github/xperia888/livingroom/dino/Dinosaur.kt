@@ -1,4 +1,4 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/Dinosaur.kt
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/Dinosaur.kt
 // 作用：客厅里的一只恐龙（真实大小或"房间大小"）。
 //   - 从出场点（沙发后面 / 墙外面）走出来，走到孩子面前合适的距离停下，转向孩子吼一声；
 //   - 然后在附近慢慢走动、转身给孩子看侧面，偶尔喘气、哼哼；

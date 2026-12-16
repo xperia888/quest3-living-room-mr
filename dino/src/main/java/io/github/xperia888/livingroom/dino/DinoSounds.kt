@@ -1,4 +1,4 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoSounds.kt
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoSounds.kt
 // 作用：恐龙的叫声和脚步声（立体声：声音从恐龙所在的位置传过来）。
 //   - 音频在 app/src/main/assets/audio/dino/ 下（WAV，来源见 CREDITS.md，都是 CC0）；
 //   - 同一个声音可以用不同音调播放：例如迷惑龙用很低的音调，听起来更庞大。

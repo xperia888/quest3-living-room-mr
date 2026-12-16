@@ -5,11 +5,15 @@
 
 ## 怎么打开
 
-恐龙模式是一个单独的入口 `DinoActivity`，应用库里叫"恐龙博物馆"。
-如果应用库里只看到"客厅太阳系"一个图标，用 adb 直接打开（Windows PowerShell）：
+恐龙博物馆是一个**单独的应用**（包名 `io.github.xperia888.livingroom.dino`），
+在 Quest 应用库里叫「客厅恐龙博物馆」（在"未知来源"分类里），和「客厅太阳系」是两个图标。
+
+打包和安装（Windows PowerShell，在仓库根目录，用 JDK 21）：
 
 ```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" shell am start -n io.github.xperia888.livingroom/.dino.DinoActivity
+$env:JAVA_HOME = "C:\Users\diamo\.jdks\jbr-21.0.11"
+.\gradlew.bat :dino:assembleDebug
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r dino\build\outputs\apk\debug\dino-debug.apk
 ```
 
 第一次打开会请求"空间数据"权限，请点允许（用来读取墙、沙发的位置）。
@@ -32,7 +36,7 @@
 
 ## 代码在哪里
 
-都在 `app/src/main/java/io/github/xperia888/livingroom/dino/`，不改动太阳系的代码：
+都在 `dino/` 模块里（`dino/src/main/java/io/github/xperia888/livingroom/dino/`），不改动太阳系的代码：
 
 | 文件 | 作用 |
 |---|---|
@@ -43,8 +47,9 @@
 | DinoSpecies.kt | 6 种恐龙的资料、小知识、模型尺寸、叫声 |
 | DinoSounds.kt | 立体声叫声和脚步声 |
 | DinoVisuals.kt | 文字牌、按钮、尺子的图片 |
+| BreakReminder.kt | 休息提醒（和太阳系同样的规则） |
 
-素材：`app/src/main/assets/models/dinos/`（模型）、`app/src/main/assets/audio/dino/`（声音），来源和授权见 CREDITS.md。
+素材：`dino/src/main/assets/models/dinos/`（模型）、`dino/src/main/assets/audio/dino/`（声音），来源和授权见 CREDITS.md。
 
 ## 可以调的开关
 

@@ -1,5 +1,5 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoActivity.kt
-// 作用：恐龙博物馆模式的入口（在 Quest 的应用库里显示为"恐龙博物馆"，和太阳系是两个图标）。
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoActivity.kt
+// 作用：恐龙博物馆的入口（单独的应用，在 Quest 应用库里显示为"客厅恐龙博物馆"，和"客厅太阳系"是两个图标）。
 //   - 打开透视（看到真实客厅），只用手势，不需要手柄；
 //   - 请求"空间数据"权限，读取房间扫描（墙、地板、沙发等），让恐龙从沙发后面、墙里面走出来；
 //   - 每一帧交给 DinoMuseum。

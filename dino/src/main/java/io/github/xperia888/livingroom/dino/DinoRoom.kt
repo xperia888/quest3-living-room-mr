@@ -1,4 +1,4 @@
-// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoRoom.kt
+// 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoRoom.kt
 // 作用：读取 Quest 3 的房间扫描结果（MRUK：地板、天花板、墙、沙发/桌子等家具），给恐龙模式用：
 //   1. "遮挡体"：在真实的墙、天花板、地板、家具的位置放上看不见、但会挡住虚拟物体的方块。
 //      这样恐龙走到沙发后面、或者身体一部分在墙外面时，被挡住的部分就看不到了，

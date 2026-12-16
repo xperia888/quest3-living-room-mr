@@ -35,13 +35,13 @@
 
 | 素材 | 用在哪里 | 作者 / 来源 | 链接 | 授权 | 修改说明 |
 |---|---|---|---|---|---|
-| 霸王龙、三角龙、迷惑龙、剑龙、副栉龙、伶盗龙 3D 模型（带 Idle/Walk/Run/Attack 动画）（app/src/main/assets/models/dinos/*.glb） | 恐龙博物馆 | Quaternius（Ultimate Animated Dinosaur Pack） | https://quaternius.com/ ；文件取自 CC0 镜像 https://github.com/shing1Sks/mimic/tree/main/games/dino/assets/dinos | CC0 1.0（公有领域） | 未修改，只把 raptor_velociraptor.glb 改名为 velociraptor.glb；运行时按真实体长缩放 |
-| 霸王龙吼叫、喘气、低吼（rex_roar1/2、rex_huff1、rex_growl1.wav） | 恐龙博物馆 | CaveboyTup，"T-rex Calls"（经上面镜像剪辑） | https://opengameart.org/content/t-rex-calls | CC0 1.0 | 由 OGG 转为 WAV（单声道 44.1 kHz） |
+| 霸王龙、三角龙、迷惑龙、剑龙、副栉龙、伶盗龙 3D 模型（带 Idle/Walk/Run/Attack 动画）（dino/src/main/assets/models/dinos/*.glb） | 恐龙博物馆 | Quaternius（Ultimate Animated Dinosaur Pack） | https://quaternius.com/ ；文件取自 CC0 镜像 https://github.com/shing1Sks/mimic/tree/main/games/dino/assets/dinos | CC0 1.0（公有领域） | 未修改，只把 raptor_velociraptor.glb 改名为 velociraptor.glb；运行时按真实体长缩放 |
+| 声音都在 dino/src/main/assets/audio/dino/。霸王龙吼叫、喘气、低吼（rex_roar1/2、rex_huff1、rex_growl1.wav） | 恐龙博物馆 | CaveboyTup，"T-rex Calls"（经上面镜像剪辑） | https://opengameart.org/content/t-rex-calls | CC0 1.0 | 由 OGG 转为 WAV（单声道 44.1 kHz） |
 | 伶盗龙叫声（raptor_call1.wav） | 恐龙博物馆 | CaveboyTup，"Small Dino Raspy Calls" | https://opengameart.org/content/small-dino-raspy-calls | CC0 1.0 | 由 OGG 转为 WAV |
 | 三角龙吼叫/哼声、植食恐龙叫声、呼吸声（trike_bellow1、trike_snort1、grazer_call1/2、breath.wav） | 恐龙博物馆 | rubberduck，"80 CC0 creature SFX #2" | https://opengameart.org/content/80-cc0-creture-sfx-2 | CC0 1.0 | 由 OGG 转为 WAV；运行时调低音调 |
 | 脚步声（stomp1.wav） | 恐龙博物馆 | hc（Benjamin Pickhardt），"Mech Stomp / Step Sound" | https://opengameart.org/content/mech-stomp-step-sound | CC0 1.0 | 由 OGG 转为 WAV |
 | 脚步声（stomp2.wav） | 恐龙博物馆 | rubberduck，"80 CC0 creature SFX #2" | https://opengameart.org/content/80-cc0-creture-sfx-2 | CC0 1.0 | 由 OGG 转为 WAV |
-| 资料卡、名牌、按钮、尺子、提示牌 | 恐龙博物馆 | 本项目代码程序化生成（dino/DinoVisuals.kt） | — | 自有 | 无第三方素材 |
+| 资料卡、名牌、按钮、尺子、提示牌 | 恐龙博物馆 | 本项目代码程序化生成（dino 模块 DinoVisuals.kt） | — | 自有 | 无第三方素材 |
 
 恐龙的体长、体重、年代、产地取常见科普数值（不同研究估计有出入，所以写"约"），参考：
 - 美国自然历史博物馆、伦敦自然历史博物馆的恐龙介绍页（Natural History Museum "Dino Directory"）

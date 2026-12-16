@@ -174,6 +174,49 @@ object PlanetTextures {
     return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
   }
 
+  /**
+   * 日冕：不是一圈均匀的光，而是一条条长短不一的"冕流"（像花瓣一样向外伸出的光芒），
+   * 中间夹着细细的放射状条纹。sunR = 太阳半径占贴图半径的比例。
+   */
+  fun corona(sunR: Float, seed: Int, strength: Float, size: Int = 256): Bitmap {
+    val rnd = java.util.Random(seed.toLong())
+    val n = 7
+    val ang = FloatArray(n) { rnd.nextFloat() * 6.2832f }
+    val wid = FloatArray(n) { 0.06f + rnd.nextFloat() * 0.22f }
+    val amp = FloatArray(n) { 0.6f + rnd.nextFloat() * 2.2f }
+    val stri = FloatArray(96) { rnd.nextFloat() }
+    val px = IntArray(size * size)
+    val half = size / 2f
+    for (y in 0 until size) for (x in 0 until size) {
+      val dx = (x + 0.5f - half) / half
+      val dy = (y + 0.5f - half) / half
+      val r = sqrt(dx * dx + dy * dy)
+      if (r >= 1f) continue
+      val th = kotlin.math.atan2(dy, dx)
+      var k = 0.5f
+      for (i in 0 until n) {
+        var d = th - ang[i]
+        d -= 6.2832f * Math.round(d / 6.2832f)
+        k += amp[i] * kotlin.math.exp(-(d * d) / (wid[i] * wid[i]))
+      }
+      // 细放射条纹（按角度插值，平滑）
+      val f = (th + 3.14159f) / 6.2832f * stri.size
+      val i0 = f.toInt() % stri.size
+      val i1 = (i0 + 1) % stri.size
+      val fr = f - f.toInt()
+      val st = 0.75f + 0.5f * (stri[i0] * (1 - fr) + stri[i1] * fr)
+      val out = (r - sunR).coerceAtLeast(0f)
+      var a = strength * kotlin.math.exp(-out / (0.06f * k)) * st
+      // 太阳边缘以内淡入（会被太阳挡住），外边缘淡出到 0
+      a *= ((r - sunR * 0.85f) / (sunR * 0.15f)).coerceIn(0f, 1f)
+      a *= ((1f - r) / 0.25f).coerceIn(0f, 1f)
+      val warm = (out / 0.3f).coerceIn(0f, 1f)
+      px[y * size + x] =
+          Color.argb((a * 255).toInt().coerceIn(0, 255), 255, (238 - 60 * warm).toInt(), (205 - 120 * warm).toInt())
+    }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+  }
+
   /** 冲击波圆环：外圈一道亮边（中心偏白），向内拖出一段渐淡的尾迹，中间透明。 */
   fun shockwave(color: Int, size: Int = 256): Bitmap {
     val px = IntArray(size * size)

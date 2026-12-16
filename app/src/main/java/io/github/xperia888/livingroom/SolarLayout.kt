@@ -120,7 +120,8 @@ object SolarLayout {
   private fun inspectDiameterOf(p: CelestialBody): Float = lerp(0.12f, 0.28f, k(p))
 
   private fun spinSecondsOf(p: CelestialBody): Float =
-      (6f * sqrt(p.rotationPeriodHours / 23.93f)).coerceIn(2f, 60f)
+      // 地球约 20 秒转一圈（以前 6 秒，看起来像飞速旋转）；其他星球按真实自转周期的平方根缩放
+      (20f * sqrt(p.rotationPeriodHours / 23.93f)).coerceIn(8f, 90f)
 
   fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 

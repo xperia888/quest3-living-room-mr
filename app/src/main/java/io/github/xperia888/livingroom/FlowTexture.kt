@@ -158,7 +158,7 @@ class FlowTexture(
       }
       oceanMask = mask
       if (boil) makeSunspots()
-      noise1 = if (boil || cloudAlpha) tileNoise(48, 24, 3, 11) else tileNoise(24, 12, 3, 11)
+      noise1 = if (boil) tileNoise(96, 48, 2, 11) else if (cloudAlpha) tileNoise(48, 24, 3, 11) else tileNoise(24, 12, 3, 11)
       noise2 = if (boil) tileNoise(80, 40, 2, 37) else tileNoise(40, 20, 3, 37)
     }
   }
@@ -268,7 +268,7 @@ class FlowTexture(
     val n2 = noise2!!
     val row = IntArray(width)
     // 米粒组织：每个相位值对应的亮度（0..256），随时间循环
-    if (boil) for (k in 0 until 256) boilLut[k] = (128f + 127f * sin(t * 1.3f + k * (2f * PI.toFloat() / 256f) * 3f)).toInt()
+    if (boil) for (k in 0 until 256) boilLut[k] = (128f + 127f * sin(t * 0.8f + k * (2f * PI.toFloat() / 256f) * 3f)).toInt()
     // 黑子群强度（0..256）：各群以不同速度慢慢长大、消退
     val gw = IntArray(5) { g -> ((0.55f + 0.45f * sin(groupPhase[g] + t * groupRate[g])) * 256f).toInt() }
     // 云层用：两个错开半个周期的相位（同 render()），平移量带小数，取样时左右两个像素插值，避免锯齿和撕裂
@@ -286,10 +286,11 @@ class FlowTexture(
       val fB = ((shB - floor(shB)) * 256f).toInt()
       var ja = Math.floorMod(-floor(shA).toInt() - 1, width)
       var jb = Math.floorMod(-floor(shB).toInt() - 1, width)
-      // 太阳：较差自转让米粒组织一条条纬度带以不同速度流过（放大 3 倍，看得出来）
-      val flowK = if (boil) 3f else 1f
+      // 太阳：较差自转让米粒组织一条条纬度带以不同速度流过（放大 2 倍，看得出来）；
+      // 海洋：洋流其实很慢，只保留缓缓漂移
+      val flowK = if (boil) 2f else if (ocean) 0.25f else 1f
       var i1 = Math.floorMod(-(rowSpeed[y] * flowK * t * width).toInt(), width)
-      var i2 = Math.floorMod((rowSpeed[y] * 0.6f * flowK * t * width + t * 0.004f * width).toInt(), width)
+      var i2 = Math.floorMod((rowSpeed[y] * 0.6f * flowK * t * width + t * 0.004f * flowK * width).toInt(), width)
       for (x in 0 until width) {
         val c = src[base + x]
         if (!mask[base + x]) {
@@ -316,7 +317,7 @@ class FlowTexture(
           if (boil) {
             // 米粒组织"沸腾"：每个对流泡按自己的相位变亮、变暗，像一锅翻滚的热等离子体
             val gran = min(255, (n1[base + i1] * boilLut[n2[base + i2] and 255]) ushr 7)
-            f = 192 + (gran * 130 ushr 8)
+            f = 222 + (gran * 68 ushr 8)
           } else {
             // 洋流：明暗对比加大，海面随洋流漂移的纹理更明显
             f = 178 + (n * 150 ushr 8)

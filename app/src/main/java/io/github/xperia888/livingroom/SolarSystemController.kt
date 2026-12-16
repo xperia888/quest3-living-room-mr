@@ -76,6 +76,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 手靠近或抓过星球后，这么多秒内不跟随、不公转 */
     private const val INTERACT_HOLD = 4f
 
+    /** 拿在手里的星球，表面离眼睛至少这么远（米），免得贴脸 */
+    private const val VIEW_GAP = 0.42f
+
     /** 抓起时的弹出动画时长（秒） */
     private const val POP_SECONDS = 0.45f
 
@@ -274,8 +277,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
       // 光晕：太阳是两层会脉动的大光晕，有大气的行星是一圈贴着边缘的辉光
       if (b.isSun) {
-        body.halo = fadeQuadEntity("mesh://halo/sun", FadeTexture.fromBitmap(PlanetTextures.glow(Color.rgb(255, 190, 90), 1f / 3f, 0.75f, 2.2f)))
-        body.halo2 = fadeQuadEntity("mesh://halo2/sun", FadeTexture.fromBitmap(PlanetTextures.glow(Color.rgb(255, 140, 40), 0.22f, 0.45f, 1.4f)))
+        // 两层日冕（冕流分布不同），以不同速度慢慢转动、伸缩，冕流看起来在变化
+        body.halo = fadeQuadEntity("mesh://halo/sun", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3f, 11, 0.8f)))
+        body.halo2 = fadeQuadEntity("mesh://halo2/sun", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3.6f, 29, 0.45f)))
       } else {
         PlanetTextures.atmosphereColor(b.id)?.let { c ->
           body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.glow(c, 0.85f, 0.3f, 2.2f, size = 128)))
@@ -644,7 +648,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         // 自转不停，看起来一直在"活动"；被抓着时停止自转，由手来转
         if (!heldNow) {
           b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
-          b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.7f)) % 360f
+          b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.92f)) % 360f
         }
       }
       val orbitRot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
@@ -675,7 +679,15 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         b.popT = min(1f, b.popT + dt / POP_SECONDS)
         b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT))
         // 放大版星球浮在手指正上方；从远处抓时快速飞过来
-        val target = anchor + UP * (b.diameter / 2f + 0.04f)
+        var target = anchor + UP * (b.diameter / 2f + 0.04f)
+        // 不要贴脸：星球表面离眼睛至少 VIEW_GAP 米，太近就沿视线往外推
+        val minDist = VIEW_GAP + b.diameter / 2f
+        val fromEye = target - head.t
+        val eyeDist = fromEye.length()
+        if (eyeDist < minDist) {
+          val dir = if (eyeDist < 1e-3f) RoomPlacement.flatForward(head) else fromEye * (1f / eyeDist)
+          target = head.t + dir * minDist
+        }
         b.pos = b.pos.lerp(target, 1f - exp(-14f * dt))
         rotateInspected(b, head, holding, dt)
         rot = b.inspectRot
@@ -757,17 +769,18 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val show = !hidden
       b.halo?.let { h ->
         setVisible(h, show)
-        val pulse = if (b.body.isSun) 1f + 0.06f * sin(elapsed * 2.1f) + 0.03f * sin(elapsed * 5.3f) else 1f + 0.04f * sin(elapsed * 1.6f + b.layout.startAngle)
+        val pulse = if (b.body.isSun) 1f + 0.04f * sin(elapsed * 0.9f) + 0.02f * sin(elapsed * 2.3f) else 1f + 0.04f * sin(elapsed * 1.6f + b.layout.startAngle)
         val size = b.diameter * (if (b.body.isSun) 3f else 1.18f) * pulse
-        // 光晕放在星球中心、正对眼睛，中间部分会被星球本身挡住，只露出外圈
-        h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, elapsed * 4f))))
+        // 光晕放在星球中心、正对眼睛，中间部分会被星球本身挡住，只露出外圈；日冕跟着太阳的姿态转
+        val roll = if (b.body.isSun) elapsed * 2f + 15f * sin(elapsed * 0.21f) else elapsed * 4f
+        h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, roll))))
         h.setComponent(Scale(Vector3(size)))
       }
       b.halo2?.let { h ->
         setVisible(h, show)
-        val pulse = 1f + 0.1f * sin(elapsed * 1.3f + 1f)
-        h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, -elapsed * 7f))))
-        h.setComponent(Scale(Vector3(b.diameter * 4.2f * pulse)))
+        val pulse = 1f + 0.06f * sin(elapsed * 0.7f + 1f)
+        h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, -elapsed * 3f + 20f * sin(elapsed * 0.17f)))))
+        h.setComponent(Scale(Vector3(b.diameter * 3.6f * pulse)))
       }
 
       b.explosion?.tick(dt, b.pos, head)

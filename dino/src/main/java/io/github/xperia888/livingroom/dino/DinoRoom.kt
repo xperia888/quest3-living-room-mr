@@ -281,15 +281,18 @@ class DinoRoom(private val activity: AppSystemActivity) {
         }
       }
       // 2) 从墙里走出来：选孩子面前（或侧面）离得够远的墙
-      // 优先选离孩子远的墙（恐龙有地方走出来、头能伸进来），其次是孩子面前的墙
+      // 选墙：一定要在孩子能看到的方向（面前或侧面，不要背后），其次离得远一点（恐龙有地方走出来）
+      fun towardWall(w: WallInfo): Float {
+        // 孩子到墙上最近一点的方向
+        val rel = u - w.center
+        val along = rel.dot(w.right).coerceIn(-w.width / 2f, w.width / 2f)
+        val p = w.center + w.right * along
+        return Vector3(p.x - u.x, 0f, p.z - u.z).normalize().dot(forward)
+      }
+      val usable = walls.filter { (u - it.center).dot(it.inward) > 1.2f }
       val wall =
-          walls
-              .filter { (u - it.center).dot(it.inward) > 1.2f }
-              .maxByOrNull { w ->
-                val depth = (u - w.center).dot(w.inward)
-                val toWall = Vector3(w.center.x - u.x, 0f, w.center.z - u.z).normalize()
-                min(depth, 4f) + toWall.dot(forward) * 0.8f
-              }
+          (usable.filter { towardWall(it) > 0.3f }.ifEmpty { usable.filter { towardWall(it) > -0.2f } }.ifEmpty { usable })
+              .maxByOrNull { w -> towardWall(w) * 3f + min((u - w.center).dot(w.inward), 3f) }
       if (wall != null) {
         // 墙上离孩子最近的点（限制在墙的宽度内）
         val rel = u - wall.center

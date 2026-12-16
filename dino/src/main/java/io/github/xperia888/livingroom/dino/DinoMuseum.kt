@@ -155,6 +155,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private val tags = mutableListOf<TextQuad>()
   private lateinit var sizeBtn: TextQuad
   private lateinit var byeBtn: TextQuad
+  private lateinit var rulerBtn: TextQuad
+  /** 比大小的尺子：默认关，按展台上的"比大小"按钮打开/关闭 */
+  private var rulerOn = false
   private var shelfPos: Vector3? = null
   private var shelfYaw = 0f
   private var shelfDrift = 0f
@@ -218,6 +221,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     }
     sizeBtn = TextQuad(uri("btn-size"), BTN_W, BTN_H, sizeButtonBitmap())
     byeBtn = TextQuad(uri("btn-bye"), BTN_W, BTN_H, DinoVisuals.button("再见", "Bye-bye", false))
+    rulerBtn = TextQuad(uri("btn-ruler"), BTN_W, BTN_H, rulerButtonBitmap())
     youMark = TextQuad(uri("mark-you"), MARK_W, MARK_H, DinoVisuals.marker("你", Color.argb(230, 40, 110, 200)))
     handMark = TextQuad(uri("mark-hand"), MARK_W, MARK_H, DinoVisuals.marker("你的手", Color.argb(230, 40, 150, 90)))
     hipMark = TextQuad(uri("mark-hip"), MARK_W * 2f, MARK_H, DinoVisuals.marker("臀高", Color.argb(230, 190, 100, 30), wide = true))
@@ -375,9 +379,13 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     return miniPos(i) + UP * (s.modelTop * MINI_LEN / s.modelLength * 0.5f)
   }
 
-  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.12f + UP * -0.10f - shelfForward() * 0.01f
+  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.18f + UP * -0.10f - shelfForward() * 0.01f
 
-  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.12f + UP * -0.10f - shelfForward() * 0.01f
+  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.18f + UP * -0.10f - shelfForward() * 0.01f
+
+  private fun rulerBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * -0.10f - shelfForward() * 0.01f
+
+  private fun rulerButtonBitmap(): Bitmap = DinoVisuals.button(if (rulerOn) "比大小：开" else "比大小", if (rulerOn) "Compare: on" else "Compare", rulerOn)
 
   private fun layoutShelf(head: Pose) {
     val hidden = shelfHidden
@@ -403,12 +411,15 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       for (t in tags) t.show(false)
       sizeBtn.show(false)
       byeBtn.show(false)
+      rulerBtn.show(false)
       return
     }
     sizeBtn.show(true)
     sizeBtn.place(sizeBtnPos(), faceQ)
     byeBtn.show(current != null)
     byeBtn.place(byeBtnPos(), faceQ)
+    rulerBtn.show(current != null)
+    rulerBtn.place(rulerBtnPos(), faceQ)
   }
 
   private fun sizeButtonBitmap(): Bitmap =
@@ -498,6 +509,12 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       selected?.let { summon(it, head, force = true) }
       return
     }
+    if (current != null && touched("ruler", rulerBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
+      touchCooldown = 1.0f
+      rulerOn = !rulerOn
+      rulerBtn.set(rulerButtonBitmap())
+      return
+    }
     if (current != null && touched("bye", byeBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
       touchCooldown = 1.0f
       dismiss()
@@ -529,11 +546,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       showCard(s)
       return
     }
-    current?.let {
-      it.leave()
-      leaving += it
-    }
+    // 换恐龙：旧的（包括还在走开的）马上消失，新旧两只不会叠在一起
+    current?.destroy()
     current = null
+    for (d in leaving) d.destroy()
+    leaving.clear()
     val old = selected
     selected = s
     refreshTags(old, s)
@@ -610,7 +627,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun updateRuler(head: Pose, dt: Float, hands: List<Vector3>) {
     val d = current
-    val show = d != null && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
+    val show = rulerOn && d != null && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
     if (!show) {
       ruler?.show(false)
       youMark.show(false)

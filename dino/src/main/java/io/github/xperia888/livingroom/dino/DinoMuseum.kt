@@ -177,6 +177,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private var elapsed = 0f
   private var uriCount = 0
   private var everSummoned = false
+  /** 房间扫描已经有结果（读到或确定读不到）。之前不接受触摸，免得恐龙在读到墙之前就出来 */
+  private var roomSettled = false
 
   private fun uri(name: String) = "mesh://dino/$name/${uriCount++}"
 
@@ -209,13 +211,16 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     if (r == null) {
       Log.w(TAG, "no room")
       showMessage(Msg.NO_ROOM, 10f)
+      roomSettled = true
       return
     }
     room.load(r)
+    roomSettled = true
   }
 
   fun onRoomUnavailable() {
     showMessage(Msg.NO_ROOM, 10f)
+    roomSettled = true
   }
 
   fun onPause() {
@@ -246,7 +251,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val hands = handPositions()
 
     updateShelf(head, dt, hands)
-    if (!frozen && !shelfHidden) handleTouches(head, hands)
+    // 刚启动时手的位置还不准（会误触展台），等 2 秒、并等房间读完（最多 8 秒）
+    val touchReady = elapsed > 2f && (roomSettled || elapsed > 8f)
+    if (!frozen && !shelfHidden && touchReady) handleTouches(head, hands)
 
     current?.tick(dt, head.t, frozen)
     if (current?.state == Dinosaur.State.GONE) current = null
@@ -377,7 +384,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   /** "手刚伸进去"才算一次触碰（一直放着不会重复触发） */
   private fun touched(key: String, center: Vector3, radius: Float, hands: List<Vector3>): Boolean {
     val inside = hands.any { (it - center).length() < radius }
-    val was = handInside[key] ?: false
+    // 第一次看到时当作"已经在里面"：手必须先离开、再伸进来才算触碰
+    val was = handInside[key] ?: true
     handInside[key] = inside
     return inside && !was
   }
@@ -406,7 +414,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     // 摸恐龙
     val d = current ?: return
     val near = hands.any { d.distanceToBody(it) < DINO_TOUCH }
-    val was = handInside["dino"] ?: false
+    val was = handInside["dino"] ?: true
     handInside["dino"] = near
     if (near && !was) {
       d.onTouched(head.t)

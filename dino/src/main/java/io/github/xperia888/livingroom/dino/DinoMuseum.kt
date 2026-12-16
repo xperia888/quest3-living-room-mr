@@ -23,6 +23,8 @@ import com.meta.spatial.core.Quaternion
 import com.meta.spatial.core.Query
 import com.meta.spatial.core.Vector3
 import com.meta.spatial.runtime.AlphaMode
+import com.meta.spatial.runtime.DepthTest
+import com.meta.spatial.runtime.DepthWrite
 import com.meta.spatial.runtime.MaterialSidedness
 import com.meta.spatial.runtime.SceneMaterial
 import com.meta.spatial.runtime.SceneMesh
@@ -94,6 +96,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
             Vector3(w / 2f, y0 + h, 0f),
             SceneMaterial(tex, AlphaMode.TRANSLUCENT, SceneMaterial.UNLIT_SHADER).apply {
               setSidedness(MaterialSidedness.DOUBLE_SIDED)
+              // 文字牌永远画在最上面：不会被桌子、柜子等真实家具的遮挡体挡住
+              setDepthTest(DepthTest.ALWAYS)
+              setDepthWrite(DepthWrite.DISABLE)
             },
         )
       }
@@ -287,8 +292,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private fun updateShelf(head: Pose, dt: Float, hands: List<Vector3>) {
     val fwd = room.flat(head.forward())
     val eyeH = max(0.6f, head.t.y - room.floorY)
-    val targetPos = Vector3(head.t.x, room.floorY + eyeH * SHELF_HEIGHT_RATIO, head.t.z) + fwd * SHELF_DIST
+    var targetPos = Vector3(head.t.x, room.floorY + eyeH * SHELF_HEIGHT_RATIO, head.t.z) + fwd * SHELF_DIST
     val targetYaw = atan2(fwd.x, fwd.z)
+    liftAboveFurniture(targetPos, head)?.let { targetPos = it }
     val cur = shelfPos
     if (cur == null) {
       shelfPos = targetPos
@@ -301,6 +307,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       while (dYaw < -Math.PI) dYaw += (2 * Math.PI).toFloat()
       val far = (targetPos - cur).length() > 0.35f || abs(dYaw) > Math.toRadians(40.0)
       shelfDrift = if (far && !handNear) shelfDrift + dt else 0f
+      // 当前位置在家具里面（例如房间刚读完）：马上抬上去
+      liftAboveFurniture(cur, head)?.let { shelfPos = cur.lerp(it, 1f - exp(-6f * dt)) }
       if (shelfDrift > 1.5f) {
         val k = 1f - exp(-2.5f * dt)
         shelfPos = cur.lerp(targetPos, k)
@@ -309,6 +317,22 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       }
     }
     layoutShelf(head)
+  }
+
+  /**
+   * 展台如果落在桌子、柜子里（比如坐在桌边玩），就把它抬到家具顶面上，像放在桌上一样；
+   * 否则真实家具的遮挡体会把展台整个挡住。家具比眼睛还高时没法放上去，就不管。
+   */
+  private fun liftAboveFurniture(p: Vector3, head: Pose): Vector3? {
+    var y = p.y
+    val half = (minis.size / 2f) * MINI_GAP + 0.05f
+    for (b in room.furniture) {
+      if (!b.contains(p.x, p.z, half)) continue
+      if (b.top + 0.02f <= y - 0.03f) continue
+      if (b.top > head.t.y - 0.25f) continue
+      y = max(y, b.top + 0.02f)
+    }
+    return if (y > p.y) Vector3(p.x, y, p.z) else null
   }
 
   private fun shelfRight(): Vector3 = Vector3(cos(shelfYaw), 0f, -sin(shelfYaw))

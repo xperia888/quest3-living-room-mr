@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- 恐龙博物馆模式用到的文字（单独一个文件，不和太阳系的 strings.xml 混在一起） -->
+<resources>
+  <string name="dino_app_name">恐龙博物馆</string>
+</resources>

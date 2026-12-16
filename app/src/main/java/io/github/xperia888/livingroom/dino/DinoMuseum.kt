@@ -1,0 +1,641 @@
+// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoMuseum.kt
+// 作用：恐龙博物馆模式的"总管"，每帧由 DinoActivity 调用。
+//
+// 孩子怎么玩（只用手，不用手柄）：
+//   1. 面前腰部高度有一个小展台，上面站着 6 只小恐龙模型（会动），下面有中英文名字；
+//   2. 用手碰一下某只小恐龙 → 真实大小的这种恐龙从沙发后面或者墙里走出来，
+//      走到你面前停下吼一声，旁边出现资料卡（名字、体长、体重、年代、3 条小知识）；
+//   3. 比大小：恐龙旁边立起一把尺子，标出"你有多高"和"恐龙臀部有多高"；
+//      把手举高，尺子上会显示"你的手"能够到的高度；
+//   4. 用手摸一摸恐龙，它会转过来叫一声；
+//   5. 展台下面两个按钮："真实大小 / 房间大小"切换、"再见"让恐龙离开。
+//   6. 每玩 15 分钟提醒休息 20 秒，玩满 30 分钟就收起来（和太阳系一样）。
+
+package io.github.xperia888.livingroom.dino
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.util.Log
+import com.meta.spatial.core.Entity
+import com.meta.spatial.core.Pose
+import com.meta.spatial.core.Quaternion
+import com.meta.spatial.core.Query
+import com.meta.spatial.core.Vector3
+import com.meta.spatial.runtime.AlphaMode
+import com.meta.spatial.runtime.MaterialSidedness
+import com.meta.spatial.runtime.SceneMaterial
+import com.meta.spatial.runtime.SceneMesh
+import com.meta.spatial.runtime.SceneTexture
+import com.meta.spatial.toolkit.Animated
+import com.meta.spatial.toolkit.AppSystemActivity
+import com.meta.spatial.toolkit.AvatarBody
+import com.meta.spatial.toolkit.Mesh
+import com.meta.spatial.toolkit.MeshCollision
+import com.meta.spatial.toolkit.PlaybackState
+import com.meta.spatial.toolkit.PlaybackType
+import com.meta.spatial.toolkit.Scale
+import com.meta.spatial.toolkit.Transform
+import com.meta.spatial.toolkit.Visible
+import com.meta.spatial.toolkit.getAbsoluteTransform
+import io.github.xperia888.livingroom.BreakReminder
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class DinoMuseum(private val activity: AppSystemActivity) {
+  companion object {
+    private const val TAG = "DinoMuseum"
+    private val UP = Vector3(0f, 1f, 0f)
+
+    /** 展台离眼睛的水平距离（米）、高度（眼高的比例，约等于腰部） */
+    private const val SHELF_DIST = 0.5f
+    private const val SHELF_HEIGHT_RATIO = 0.6f
+    /** 小恐龙模型的长度（米）和间距 */
+    private const val MINI_LEN = 0.12f
+    private const val MINI_GAP = 0.135f
+    /** 手碰到小恐龙/按钮的距离（米）。手的位置大约在手掌中心，所以留得宽一点。 */
+    private const val TOUCH_R = 0.075f
+    /** 手离恐龙身体多近算"摸到"（米） */
+    private const val DINO_TOUCH = 0.12f
+    /** 资料卡显示多久（秒） */
+    private const val CARD_SECONDS = 45f
+    /** 文字牌朝向：如果在头显里看到文字是镜像的，改成 true */
+    private const val FLIP_TEXT_FACING = false
+
+    private const val MSG_W = 0.6f
+    private const val MSG_H = 0.234f
+    private const val TAG_W = 0.13f
+    private const val TAG_H = 0.0406f
+    private const val BTN_W = 0.16f
+    private const val BTN_H = 0.05f
+    private const val MARK_W = 0.30f
+    private const val MARK_H = 0.066f
+  }
+
+  /** 一块可以更换文字的平面牌子 */
+  private inner class TextQuad(uri: String, val w: Float, val h: Float, first: Bitmap, bottomAnchored: Boolean = false) {
+    private val tex: SceneTexture = DinoTex.upload(first)
+    val entity: Entity
+    var visible = true
+      private set
+
+    init {
+      activity.registerMeshCreator(uri) { _: Entity ->
+        val y0 = if (bottomAnchored) 0f else -h / 2f
+        SceneMesh.quad(
+            Vector3(-w / 2f, y0, 0f),
+            Vector3(w / 2f, y0 + h, 0f),
+            SceneMaterial(tex, AlphaMode.TRANSLUCENT, SceneMaterial.UNLIT_SHADER).apply {
+              setSidedness(MaterialSidedness.DOUBLE_SIDED)
+            },
+        )
+      }
+      entity =
+          Entity.create(
+              listOf(Mesh(Uri.parse(uri), MeshCollision.NoCollision), Transform(Pose(Vector3(0f, -20f, 0f))), Scale(Vector3(1f)))
+          )
+      show(false)
+    }
+
+    fun set(bmp: Bitmap) = DinoTex.write(tex, bmp)
+
+    fun show(v: Boolean) {
+      if (v == visible) return
+      visible = v
+      entity.setComponent(Visible(v))
+    }
+
+    fun place(p: Vector3, q: Quaternion, scale: Float = 1f) {
+      entity.setComponent(Transform(Pose(p, q)))
+      entity.setComponent(Scale(Vector3(scale)))
+    }
+
+    fun destroy() = entity.destroy()
+  }
+
+  private enum class Msg(val zh: String, val en: String) {
+    HINT("用手碰一碰展台上的小恐龙，真的恐龙就会走出来！", "Touch a little dinosaur on the stand to call the real one!"),
+    NO_ROOM(
+        "没有读到房间扫描数据：恐龙会从远处走过来。到 Quest 设置里扫描房间，恐龙就能从沙发后面、墙里面走出来。",
+        "No room scan found – dinosaurs will walk in from afar. Scan your room in Quest settings for the full effect.",
+    ),
+    BREAK("休息一下吧！眨眨眼睛，看看远处的东西 20 秒。", "Time for a break! Blink and look at something far away for 20 seconds."),
+    OVER("今天的恐龙博物馆就逛到这里啦！摘下头显，休息一下眼睛吧。", "That's all for today! Take off the headset and rest your eyes."),
+  }
+
+  private val room = DinoRoom(activity)
+  private val sounds = DinoSounds(activity.scene)
+  private val reminder = BreakReminder()
+
+  private var realSize = true
+  private var current: Dinosaur? = null
+  private val leaving = mutableListOf<Dinosaur>()
+  private var selected: DinoSpecies? = null
+
+  // ---- 展台 ----
+  private val minis = mutableListOf<Pair<DinoSpecies, Entity>>()
+  private val tags = mutableListOf<TextQuad>()
+  private lateinit var sizeBtn: TextQuad
+  private lateinit var byeBtn: TextQuad
+  private var shelfPos: Vector3? = null
+  private var shelfYaw = 0f
+  private var shelfDrift = 0f
+  private var shelfHidden = false
+
+  // ---- 资料卡、尺子、标记、提示 ----
+  private var card: TextQuad? = null
+  private var cardSpecies: DinoSpecies? = null
+  private var cardTimer = 0f
+  private var cardPos: Vector3? = null
+  private var ruler: TextQuad? = null
+  private var rulerFor: Dinosaur? = null
+  private lateinit var youMark: TextQuad
+  private lateinit var handMark: TextQuad
+  private lateinit var hipMark: TextQuad
+  private var youText = ""
+  private var handText = ""
+  private var hipText = ""
+  private var markTimer = 0f
+  private val messages = HashMap<Msg, TextQuad>()
+  private var currentMsg: Msg? = null
+  private var msgTimer = 0f
+  private var msgPos: Vector3? = null
+
+  // ---- 手 ----
+  private val handInside = HashMap<String, Boolean>()
+  private var touchCooldown = 0f
+  private var avatarEntity: Entity? = null
+
+  private var lastNanos = 0L
+  private var elapsed = 0f
+  private var uriCount = 0
+  private var everSummoned = false
+
+  private fun uri(name: String) = "mesh://dino/$name/${uriCount++}"
+
+  fun create() {
+    sounds.preload(DinoCatalog.ALL)
+    for (s in DinoCatalog.ALL) {
+      val e =
+          Entity.create(
+              listOf(
+                  Mesh(Uri.parse("apk:///" + s.model), MeshCollision.NoCollision),
+                  Transform(Pose(Vector3(0f, -20f, 0f))),
+                  Scale(Vector3(MINI_LEN / s.modelLength)),
+                  Animated(System.currentTimeMillis() - (Math.random() * 3000).toLong(), 0f, PlaybackState.PLAYING, PlaybackType.LOOP, s.animIdle),
+              )
+          )
+      minis += s to e
+      tags += TextQuad(uri("tag-${s.id}"), TAG_W, TAG_H, DinoVisuals.shelfTag(s, false))
+    }
+    sizeBtn = TextQuad(uri("btn-size"), BTN_W, BTN_H, sizeButtonBitmap())
+    byeBtn = TextQuad(uri("btn-bye"), BTN_W, BTN_H, DinoVisuals.button("再见", "Bye-bye", false))
+    youMark = TextQuad(uri("mark-you"), MARK_W, MARK_H, DinoVisuals.marker("你", Color.argb(230, 40, 110, 200)))
+    handMark = TextQuad(uri("mark-hand"), MARK_W, MARK_H, DinoVisuals.marker("你的手", Color.argb(230, 40, 150, 90)))
+    hipMark = TextQuad(uri("mark-hip"), MARK_W * 2f, MARK_H, DinoVisuals.marker("臀高", Color.argb(230, 190, 100, 30), wide = true))
+    for (m in Msg.values()) messages[m] = TextQuad(uri("msg-${m.name}"), MSG_W, MSG_H, DinoVisuals.message(m.zh, m.en))
+    showMessage(Msg.HINT, 12f)
+  }
+
+  /** 房间扫描读到了（DinoActivity 调用） */
+  fun onRoomLoaded(r: com.meta.spatial.mruk.MRUKRoom?) {
+    if (r == null) {
+      Log.w(TAG, "no room")
+      showMessage(Msg.NO_ROOM, 10f)
+      return
+    }
+    room.load(r)
+  }
+
+  fun onRoomUnavailable() {
+    showMessage(Msg.NO_ROOM, 10f)
+  }
+
+  fun onPause() {
+    reminder.onPause()
+    sounds.stopAll()
+  }
+
+  fun onResume() {
+    if (reminder.onResume()) applyReminderState()
+  }
+
+  // ------------------------------------------------------------------ 每帧
+
+  fun tick() {
+    val now = System.nanoTime()
+    val dt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
+    lastNanos = now
+    elapsed += dt
+
+    val head = activity.scene.getViewerPose()
+    if (head.t.y < 0.3f && elapsed < 3f) return
+    val user = Vector3(head.t.x, room.floorY, head.t.z)
+
+    if (reminder.tick(dt)) applyReminderState()
+    val frozen = reminder.state != BreakReminder.State.PLAYING
+
+    touchCooldown = max(0f, touchCooldown - dt)
+    val hands = handPositions()
+
+    updateShelf(head, dt, hands)
+    if (!frozen && !shelfHidden) handleTouches(head, hands)
+
+    current?.tick(dt, head.t, frozen)
+    if (current?.state == Dinosaur.State.GONE) current = null
+    for (d in leaving) d.tick(dt, head.t, false)
+    leaving.removeAll { it.state == Dinosaur.State.GONE }
+
+    updateCard(head, dt)
+    updateRuler(head, dt, hands)
+    updateMessage(head, dt)
+  }
+
+  // ------------------------------------------------------------------ 展台
+
+  private fun updateShelf(head: Pose, dt: Float, hands: List<Vector3>) {
+    val fwd = room.flat(head.forward())
+    val eyeH = max(0.6f, head.t.y - room.floorY)
+    val targetPos = Vector3(head.t.x, room.floorY + eyeH * SHELF_HEIGHT_RATIO, head.t.z) + fwd * SHELF_DIST
+    val targetYaw = atan2(fwd.x, fwd.z)
+    val cur = shelfPos
+    if (cur == null) {
+      shelfPos = targetPos
+      shelfYaw = targetYaw
+    } else {
+      // 手在展台附近时不动；走开或转身比较多、持续 1.5 秒以上才慢慢跟过来
+      val handNear = hands.any { (it - cur).length() < 0.35f }
+      var dYaw = targetYaw - shelfYaw
+      while (dYaw > Math.PI) dYaw -= (2 * Math.PI).toFloat()
+      while (dYaw < -Math.PI) dYaw += (2 * Math.PI).toFloat()
+      val far = (targetPos - cur).length() > 0.35f || abs(dYaw) > Math.toRadians(40.0)
+      shelfDrift = if (far && !handNear) shelfDrift + dt else 0f
+      if (shelfDrift > 1.5f) {
+        val k = 1f - exp(-2.5f * dt)
+        shelfPos = cur.lerp(targetPos, k)
+        shelfYaw += dYaw * k
+        if ((targetPos - shelfPos!!).length() < 0.03f && abs(dYaw) < 0.03f) shelfDrift = 0f
+      }
+    }
+    layoutShelf(head)
+  }
+
+  private fun shelfRight(): Vector3 = Vector3(cos(shelfYaw), 0f, -sin(shelfYaw))
+
+  private fun shelfForward(): Vector3 = Vector3(sin(shelfYaw), 0f, cos(shelfYaw))
+
+  /** 展台上第 i 只小恐龙的位置（脚底） */
+  private fun miniPos(i: Int): Vector3 {
+    val p = shelfPos ?: Vector3(0f, -20f, 0f)
+    val x = (i - (minis.size - 1) / 2f) * MINI_GAP
+    // 两边的稍微往前一点，排成弧形
+    val z = -abs(x) * 0.25f
+    return p + shelfRight() * x + shelfForward() * z
+  }
+
+  private fun miniCenter(i: Int): Vector3 {
+    val s = minis[i].first
+    return miniPos(i) + UP * (s.modelTop * MINI_LEN / s.modelLength * 0.5f)
+  }
+
+  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.1f + UP * -0.085f - shelfForward() * 0.01f
+
+  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.1f + UP * -0.085f - shelfForward() * 0.01f
+
+  private fun layoutShelf(head: Pose) {
+    val hidden = shelfHidden
+    val faceQ = textFacing(shelfPos ?: head.t, head)
+    for ((i, pair) in minis.withIndex()) {
+      val (s, e) = pair
+      e.setComponent(Visible(!hidden))
+      if (hidden) continue
+      // 小恐龙侧身 3/4 对着孩子，看得到整个身体
+      val p = miniPos(i)
+      val toUser = room.flat(head.t - p)
+      val side = Vector3(-toUser.z, 0f, toUser.x)
+      val look = (side * 0.8f + toUser * 0.6f).normalize()
+      val sel = s == selected
+      val sc = MINI_LEN / s.modelLength * (if (sel) 1.15f else 1f)
+      e.setComponent(Transform(Pose(p, Quaternion.lookRotationAroundY(look))))
+      e.setComponent(Scale(Vector3(sc)))
+      val t = tags[i]
+      t.show(true)
+      t.place(p + UP * -0.03f, faceQ)
+    }
+    if (hidden) {
+      for (t in tags) t.show(false)
+      sizeBtn.show(false)
+      byeBtn.show(false)
+      return
+    }
+    sizeBtn.show(true)
+    sizeBtn.place(sizeBtnPos(), faceQ)
+    byeBtn.show(current != null)
+    byeBtn.place(byeBtnPos(), faceQ)
+  }
+
+  private fun sizeButtonBitmap(): Bitmap =
+      if (realSize) DinoVisuals.button("真实大小", "Real size", true) else DinoVisuals.button("房间大小", "Room size", false)
+
+  // ------------------------------------------------------------------ 手
+
+  private fun avatarBody(): AvatarBody? {
+    try {
+      avatarEntity?.let { e -> if (e.hasComponent<AvatarBody>()) return e.getComponent<AvatarBody>() }
+      avatarEntity =
+          Query.where { has(AvatarBody.id) }
+              .eval()
+              .filter { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
+              .firstOrNull()
+      return avatarEntity?.getComponent<AvatarBody>()
+    } catch (t: Throwable) {
+      avatarEntity = null
+      return null
+    }
+  }
+
+  private fun handPositions(): List<Vector3> =
+      try {
+        val body = avatarBody()
+        if (body == null) emptyList()
+        else
+            listOf(body.leftHand, body.rightHand)
+                .filter { it.hasComponent<Transform>() }
+                .map { getAbsoluteTransform(it).t }
+                .filter { it.y > -5f && (it.x != 0f || it.z != 0f) }
+      } catch (t: Throwable) {
+        emptyList()
+      }
+
+  /** "手刚伸进去"才算一次触碰（一直放着不会重复触发） */
+  private fun touched(key: String, center: Vector3, radius: Float, hands: List<Vector3>): Boolean {
+    val inside = hands.any { (it - center).length() < radius }
+    val was = handInside[key] ?: false
+    handInside[key] = inside
+    return inside && !was
+  }
+
+  private fun handleTouches(head: Pose, hands: List<Vector3>) {
+    if (hands.isEmpty()) return
+    for (i in minis.indices) {
+      if (touched("mini$i", miniCenter(i), TOUCH_R, hands) && touchCooldown <= 0f) {
+        touchCooldown = 1.0f
+        summon(minis[i].first, head)
+        return
+      }
+    }
+    if (touched("size", sizeBtnPos(), TOUCH_R * 0.85f, hands) && touchCooldown <= 0f) {
+      touchCooldown = 1.0f
+      realSize = !realSize
+      sizeBtn.set(sizeButtonBitmap())
+      selected?.let { summon(it, head, force = true) }
+      return
+    }
+    if (current != null && touched("bye", byeBtnPos(), TOUCH_R * 0.85f, hands) && touchCooldown <= 0f) {
+      touchCooldown = 1.0f
+      dismiss()
+      return
+    }
+    // 摸恐龙
+    val d = current ?: return
+    val near = hands.any { d.distanceToBody(it) < DINO_TOUCH }
+    val was = handInside["dino"] ?: false
+    handInside["dino"] = near
+    if (near && !was) {
+      d.onTouched(head.t)
+      showCard(d.species)
+    }
+  }
+
+  // ------------------------------------------------------------------ 召唤 / 离开
+
+  private fun scaleFor(s: DinoSpecies): Float {
+    if (realSize) return s.realScale
+    // 房间大小：最高不超过 1.6 米、最长不超过 3.5 米（小的保持真实大小）
+    val roomH = (room.ceilingY - room.floorY - 0.4f).coerceIn(1.2f, 1.6f)
+    return min(s.realScale, min(roomH / s.modelTop, 3.5f / s.modelLength))
+  }
+
+  private fun summon(s: DinoSpecies, head: Pose, force: Boolean = false) {
+    if (!force && current?.species == s && current?.state != Dinosaur.State.LEAVE) {
+      // 已经是这只了：再显示一次资料卡
+      showCard(s)
+      return
+    }
+    current?.let {
+      it.leave()
+      leaving += it
+    }
+    current = null
+    val old = selected
+    selected = s
+    refreshTags(old, s)
+    val scale = scaleFor(s)
+    val top = s.modelTop * scale
+    val half = s.modelLength * scale / 2f
+    val fwd = room.flat(head.forward())
+    val user = Vector3(head.t.x, room.floorY, head.t.z)
+    val entrance = room.chooseEntrance(user, fwd, top, half, s.modelFront * scale, preferCouch = top < 1.3f)
+    Log.i(TAG, "summon ${s.id} scale=$scale top=$top ${entrance.kindZh}")
+    current = Dinosaur(s, scale, room, sounds, entrance, head.t)
+    everSummoned = true
+    if (currentMsg == Msg.HINT) hideMessage()
+    showCard(s)
+  }
+
+  private fun dismiss() {
+    current?.let {
+      it.leave()
+      leaving += it
+    }
+    current = null
+    val old = selected
+    selected = null
+    refreshTags(old, null)
+    card?.show(false)
+    cardTimer = 0f
+  }
+
+  private fun refreshTags(old: DinoSpecies?, now: DinoSpecies?) {
+    for ((i, pair) in minis.withIndex()) {
+      val s = pair.first
+      if (s == old || s == now) tags[i].set(DinoVisuals.shelfTag(s, s == now))
+    }
+  }
+
+  // ------------------------------------------------------------------ 资料卡
+
+  private fun showCard(s: DinoSpecies) {
+    val d = current
+    val note =
+        if (d == null || d.ratio > 0.98f) "这是真实大小！ This is its real size!"
+        else "缩小版：真实大小的 1/${(1f / d.ratio).roundToInt()}  Scaled down 1:${(1f / d.ratio).roundToInt()}"
+    if (card == null) {
+      card = TextQuad(uri("card"), DinoVisuals.CARD_W, DinoVisuals.CARD_H, DinoVisuals.infoCard(s, note))
+    } else {
+      card!!.set(DinoVisuals.infoCard(s, note))
+    }
+    cardSpecies = s
+    cardTimer = CARD_SECONDS
+  }
+
+  private fun updateCard(head: Pose, dt: Float) {
+    val c = card ?: return
+    if (cardTimer <= 0f || shelfHidden || current == null) {
+      c.show(false)
+      return
+    }
+    cardTimer -= dt
+    // 卡片放在孩子左前方，不挡住恐龙
+    val d = current!!
+    val toDino = room.flat(d.pos - head.t)
+    val left = Vector3(toDino.z, 0f, -toDino.x) * -1f
+    val eyeY = head.t.y
+    val target = Vector3(head.t.x, eyeY - 0.12f, head.t.z) + toDino * 0.85f + left * 0.55f
+    val p = cardPos?.lerp(target, 1f - exp(-2f * dt)) ?: target
+    cardPos = p
+    c.show(true)
+    c.place(p, textFacing(p, head))
+  }
+
+  // ------------------------------------------------------------------ 比大小（尺子）
+
+  private fun updateRuler(head: Pose, dt: Float, hands: List<Vector3>) {
+    val d = current
+    val show = d != null && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
+    if (!show) {
+      ruler?.show(false)
+      youMark.show(false)
+      handMark.show(false)
+      hipMark.show(false)
+      return
+    }
+    d!!
+    val youH = (head.t.y - room.floorY + 0.10f).coerceIn(0.5f, 2.2f)
+    val rulerH = ceil((max(d.hip, youH) + 0.6f) * 2f) / 2f
+    if (rulerFor !== d) {
+      ruler?.destroy()
+      ruler = TextQuad(uri("ruler"), DinoVisuals.RULER_W, rulerH, DinoVisuals.ruler(rulerH), bottomAnchored = true)
+      rulerFor = d
+    }
+    val r = ruler!!
+    // 尺子立在恐龙前半身旁边、靠孩子的一侧
+    val f = Vector3(sin(d.yaw), 0f, cos(d.yaw))
+    val side0 = Vector3(-f.z, 0f, f.x)
+    val toUser = room.flat(head.t - d.pos)
+    val side = if (side0.dot(toUser) >= 0f) side0 else -side0
+    var base = Vector3(d.pos.x, room.floorY, d.pos.z) + f * (d.front * 0.3f) + side * (d.halfWidth + 0.35f)
+    // 大恐龙的身体可能在墙外面：尺子要放在房间里面（否则会被墙挡住），往孩子这边挪
+    var steps = 0
+    while (room.hasRoom && !room.isFree(base.x, base.z, 0.05f) && steps < 30) {
+      base = base + toUser * 0.2f
+      steps++
+    }
+    val q = textFacing(base, head)
+    // 离得远时整体放大一点（尺子本身高度不变，只把标签放大）
+    val dist = (base - head.t).length()
+    val labelScale = max(1f, dist / 1.6f)
+    r.show(true)
+    r.place(base, q)
+
+    markTimer -= dt
+    val handTop = hands.maxOfOrNull { it.y - room.floorY } ?: 0f
+    val showHand = handTop > youH - 0.05f
+    if (markTimer <= 0f) {
+      markTimer = 0.5f
+      val yt = "你 ${fmt(youH)} 米"
+      if (yt != youText) {
+        youText = yt
+        youMark.set(DinoVisuals.marker(yt, Color.argb(230, 40, 110, 200)))
+      }
+      val times = d.hip / youH
+      val ht =
+          if (times >= 1.15f) "${d.species.nameZh}臀高 ${fmt(d.hip)} 米 ≈ 你的 ${fmt1(times)} 倍"
+          else "${d.species.nameZh}臀高 ${fmt(d.hip)} 米"
+      if (ht != hipText) {
+        hipText = ht
+        hipMark.set(DinoVisuals.marker(ht, Color.argb(230, 190, 100, 30), wide = true))
+      }
+      if (showHand) {
+        val t = "你的手 ${fmt(handTop)} 米"
+        if (t != handText) {
+          handText = t
+          handMark.set(DinoVisuals.marker(t, Color.argb(230, 40, 150, 90)))
+        }
+      }
+    }
+    // 标签放在尺子左侧（从孩子看过去）
+    val toward = room.flat(head.t - base)
+    val leftDir = Vector3(-toward.z, 0f, toward.x)
+    fun markAt(m: TextQuad, y: Float, widthMul: Float) {
+      val p = base + UP * y + leftDir * (DinoVisuals.RULER_W / 2f + MARK_W * widthMul * labelScale / 2f) + toward * 0.02f
+      m.show(true)
+      m.place(p, q, labelScale)
+    }
+    markAt(youMark, youH, 1f)
+    markAt(hipMark, d.hip, 2f)
+    if (showHand && abs(handTop - youH) > 0.08f) markAt(handMark, handTop, 1f) else handMark.show(false)
+  }
+
+  private fun fmt(v: Float): String = String.format("%.1f", v)
+
+  private fun fmt1(v: Float): String = if (v >= 10f) v.roundToInt().toString() else String.format("%.1f", v)
+
+  // ------------------------------------------------------------------ 提示牌
+
+  private fun showMessage(m: Msg, seconds: Float) {
+    currentMsg = m
+    msgTimer = seconds
+    for ((k, q) in messages) q.show(k == m)
+  }
+
+  private fun hideMessage() {
+    currentMsg = null
+    for (q in messages.values) q.show(false)
+  }
+
+  private fun updateMessage(head: Pose, dt: Float) {
+    val m = currentMsg ?: return
+    if (msgTimer > 0f) {
+      msgTimer -= dt
+      if (msgTimer <= 0f) {
+        hideMessage()
+        return
+      }
+    }
+    val target = head.t + room.flat(head.forward()) * 0.9f + UP * 0.05f
+    val cur = msgPos?.lerp(target, 1f - exp(-3f * dt)) ?: target
+    msgPos = cur
+    messages[m]?.place(cur, textFacing(cur, head))
+  }
+
+  private fun applyReminderState() {
+    when (reminder.state) {
+      BreakReminder.State.BREAK -> showMessage(Msg.BREAK, 0f)
+      BreakReminder.State.SESSION_OVER -> {
+        dismiss()
+        shelfHidden = true
+        showMessage(Msg.OVER, 0f)
+      }
+      BreakReminder.State.PLAYING -> {
+        shelfHidden = false
+        hideMessage()
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ 工具
+
+  private fun textFacing(pos: Vector3, head: Pose): Quaternion {
+    val d = if (FLIP_TEXT_FACING) head.t - pos else pos - head.t
+    return Quaternion.lookRotationAroundY(Vector3(d.x, 0f, d.z))
+  }
+}

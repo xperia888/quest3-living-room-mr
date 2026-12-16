@@ -1,0 +1,313 @@
+// 文件位置：app/src/main/java/io/github/xperia888/livingroom/dino/DinoRoom.kt
+// 作用：读取 Quest 3 的房间扫描结果（MRUK：地板、天花板、墙、沙发/桌子等家具），给恐龙模式用：
+//   1. "遮挡体"：在真实的墙、天花板、地板、家具的位置放上看不见、但会挡住虚拟物体的方块。
+//      这样恐龙走到沙发后面、或者身体一部分在墙外面时，被挡住的部分就看不到了，
+//      看起来就像真的从沙发后面、从墙里走出来一样；
+//   2. 出场位置："从沙发后面走出来"（小恐龙）或"从墙里走出来"（大恐龙）；
+//   3. 选恐龙站的位置时避开家具。
+// 没有房间数据（没扫描房间、或没给"空间数据"权限）时，恐龙从正前方远处走过来。
+
+package io.github.xperia888.livingroom.dino
+
+import android.net.Uri
+import android.util.Log
+import com.meta.spatial.core.Entity
+import com.meta.spatial.core.Pose
+import com.meta.spatial.core.Vector3
+import com.meta.spatial.mruk.MRUKAnchor
+import com.meta.spatial.mruk.MRUKPlane
+import com.meta.spatial.mruk.MRUKRoom
+import com.meta.spatial.mruk.MRUKVolume
+import com.meta.spatial.runtime.DepthTest
+import com.meta.spatial.runtime.DepthWrite
+import com.meta.spatial.runtime.MaterialSidedness
+import com.meta.spatial.runtime.SceneMaterial
+import com.meta.spatial.runtime.SceneMesh
+import com.meta.spatial.runtime.SortOrder
+import com.meta.spatial.toolkit.AppSystemActivity
+import com.meta.spatial.toolkit.Mesh
+import com.meta.spatial.toolkit.MeshCollision
+import com.meta.spatial.toolkit.Scale
+import com.meta.spatial.toolkit.Transform
+import com.meta.spatial.toolkit.getAbsoluteTransform
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/** 地面上的一个矩形（家具的投影），带高度 */
+data class FloorBox(val minX: Float, val maxX: Float, val minZ: Float, val maxZ: Float, val top: Float, val label: String) {
+  val cx: Float get() = (minX + maxX) / 2f
+  val cz: Float get() = (minZ + maxZ) / 2f
+
+  fun contains(x: Float, z: Float, margin: Float): Boolean =
+      x > minX - margin && x < maxX + margin && z > minZ - margin && z < maxZ + margin
+}
+
+/** 一面墙：中心、朝向房间内的法线、宽度、高度 */
+data class WallInfo(val center: Vector3, val inward: Vector3, val right: Vector3, val width: Float, val height: Float)
+
+/** 恐龙的出场方式 */
+data class Entrance(
+    /** 恐龙出生点（被遮挡、看不见的地方） */
+    val start: Vector3,
+    /** 走出来后第一个落脚点 */
+    val reveal: Vector3,
+    val kindZh: String,
+)
+
+class DinoRoom(private val activity: AppSystemActivity) {
+  companion object {
+    private const val TAG = "DinoRoom"
+    /** true = 用真实的墙和家具挡住恐龙。如果在头显里看到奇怪的黑块，可改成 false。 */
+    const val USE_OCCLUSION = true
+  }
+
+  var hasRoom = false
+    private set
+  var floorY = 0f
+    private set
+  var ceilingY = 2.6f
+    private set
+  val furniture = mutableListOf<FloorBox>()
+  val walls = mutableListOf<WallInfo>()
+  private var room: MRUKRoom? = null
+  private val occluders = mutableListOf<Entity>()
+
+  /** 读取房间。可以重复调用（重新扫描后）。 */
+  fun load(r: MRUKRoom) {
+    clear()
+    room = r
+    try {
+      floorY = r.floors.firstOrNull()?.let { getAbsoluteTransform(it).t.y } ?: 0f
+      ceilingY = r.ceilings.firstOrNull()?.let { getAbsoluteTransform(it).t.y } ?: (floorY + 2.6f)
+      if (ceilingY - floorY < 1.8f) ceilingY = floorY + 2.6f
+      readWalls(r)
+      readFurniture(r)
+      if (USE_OCCLUSION) buildOccluders(r)
+      hasRoom = true
+      Log.i(TAG, "room loaded: floor=$floorY ceiling=$ceilingY walls=${walls.size} furniture=${furniture.size}")
+    } catch (t: Throwable) {
+      Log.e(TAG, "room load failed", t)
+      hasRoom = false
+    }
+  }
+
+  fun clear() {
+    for (e in occluders) e.destroy()
+    occluders.clear()
+    furniture.clear()
+    walls.clear()
+    hasRoom = false
+  }
+
+  private fun labelsOf(e: Entity): List<String> {
+    if (!e.hasComponent<MRUKAnchor>()) return emptyList()
+    val a = e.getComponent<MRUKAnchor>()
+    val out = mutableListOf<String>()
+    for (i in 0 until a.labelsCount) {
+      try {
+        a.labels.get(i)?.let { out += it.uppercase() }
+      } catch (_: Throwable) {}
+    }
+    return out
+  }
+
+  private fun readWalls(r: MRUKRoom) {
+    val bounds = r.roomBounds
+    val roomCenter = Vector3((bounds.min.x + bounds.max.x) / 2f, floorY + 1f, (bounds.min.z + bounds.max.z) / 2f)
+    for (w in r.walls) {
+      if (!w.hasComponent<MRUKPlane>()) continue
+      val plane = w.getComponent<MRUKPlane>()
+      val pose = getAbsoluteTransform(w)
+      val cLocal = Vector3((plane.min.x + plane.max.x) / 2f, (plane.min.y + plane.max.y) / 2f, 0f)
+      val center = pose.times(cLocal)
+      var n = pose.q.times(Vector3(0f, 0f, 1f))
+      n = Vector3(n.x, 0f, n.z)
+      if (n.length() < 1e-3f) continue
+      n = n.normalize()
+      // 法线要指向房间里面
+      if ((roomCenter - center).dot(n) < 0f) n = -n
+      val right = Vector3(-n.z, 0f, n.x)
+      walls += WallInfo(center, n, right, plane.max.x - plane.min.x, plane.max.y - plane.min.y)
+    }
+  }
+
+  private fun readFurniture(r: MRUKRoom) {
+    for (anchor in r.anchors) {
+      if (!anchor.hasComponent<MRUKVolume>()) continue
+      val vol = anchor.getComponent<MRUKVolume>()
+      val pose = getAbsoluteTransform(anchor)
+      var minX = Float.MAX_VALUE
+      var maxX = -Float.MAX_VALUE
+      var minZ = Float.MAX_VALUE
+      var maxZ = -Float.MAX_VALUE
+      var top = -Float.MAX_VALUE
+      for (i in 0 until 8) {
+        val local =
+            Vector3(
+                if (i and 1 == 0) vol.min.x else vol.max.x,
+                if (i and 2 == 0) vol.min.y else vol.max.y,
+                if (i and 4 == 0) vol.min.z else vol.max.z,
+            )
+        val p = pose.times(local)
+        minX = min(minX, p.x)
+        maxX = max(maxX, p.x)
+        minZ = min(minZ, p.z)
+        maxZ = max(maxZ, p.z)
+        top = max(top, p.y)
+      }
+      val label = labelsOf(anchor).firstOrNull() ?: "OTHER"
+      furniture += FloorBox(minX, maxX, minZ, maxZ, top, label)
+    }
+  }
+
+  // ------------------------------------------------------------------ 遮挡体
+
+  private fun occluderMaterial(): SceneMaterial =
+      SceneMaterial.depthOnly(false).apply {
+        // 只写深度、不画颜色：这里显示的仍然是真实的房间（透视画面），
+        // 但在它后面的恐龙部分会被挡住。
+        setColorWrite(0)
+        setDepthWrite(DepthWrite.ENABLE)
+        setDepthTest(DepthTest.LESS_OR_EQUAL)
+        setSortOrder(SortOrder.PREPROCESS)
+        setSidedness(MaterialSidedness.DOUBLE_SIDED)
+      }
+
+  private var occluderCount = 0
+
+  private fun addOccluder(pose: Pose, min: Vector3, max: Vector3) {
+    val uri = "mesh://dino-occluder/${occluderCount++}"
+    activity.registerMeshCreator(uri) { _: Entity -> SceneMesh.box(min, max, occluderMaterial()) }
+    occluders +=
+        Entity.create(listOf(Mesh(Uri.parse(uri), MeshCollision.NoCollision), Transform(pose), Scale(Vector3(1f))))
+  }
+
+  private fun buildOccluders(r: MRUKRoom) {
+    // 墙：墙面往外 2 厘米～12 厘米厚的薄板，左右上下各多出 5 厘米，避免缝隙
+    for (w in r.walls) {
+      if (!w.hasComponent<MRUKPlane>()) continue
+      val plane = w.getComponent<MRUKPlane>()
+      val pose = getAbsoluteTransform(w)
+      // 判断墙的本地 +Z 是朝里还是朝外，薄板放在墙外侧
+      val n = pose.q.times(Vector3(0f, 0f, 1f))
+      val bounds = r.roomBounds
+      val rc = Vector3((bounds.min.x + bounds.max.x) / 2f, pose.t.y, (bounds.min.z + bounds.max.z) / 2f)
+      val outwardSign = if ((rc - pose.t).dot(n) > 0f) -1f else 1f
+      val z0 = 0.02f * outwardSign
+      val z1 = 0.12f * outwardSign
+      addOccluder(
+          pose,
+          Vector3(plane.min.x - 0.05f, plane.min.y - 0.05f, min(z0, z1)),
+          Vector3(plane.max.x + 0.05f, plane.max.y + 0.05f, max(z0, z1)),
+      )
+    }
+    // 地板和天花板：整块房间范围的薄板
+    val b = r.roomBounds
+    val ident = Pose(Vector3(0f))
+    addOccluder(ident, Vector3(b.min.x - 0.5f, floorY - 0.12f, b.min.z - 0.5f), Vector3(b.max.x + 0.5f, floorY - 0.015f, b.max.z + 0.5f))
+    addOccluder(ident, Vector3(b.min.x - 0.5f, ceilingY + 0.02f, b.min.z - 0.5f), Vector3(b.max.x + 0.5f, ceilingY + 0.12f, b.max.z + 0.5f))
+    // 家具：按扫描出的立体框（稍微缩小 1 厘米，避免挡住站在旁边的恐龙脚）
+    for (anchor in r.anchors) {
+      if (!anchor.hasComponent<MRUKVolume>()) continue
+      val vol = anchor.getComponent<MRUKVolume>()
+      val pose = getAbsoluteTransform(anchor)
+      val s = Vector3(0.01f)
+      addOccluder(pose, vol.min + s, vol.max - s)
+    }
+  }
+
+  // ------------------------------------------------------------------ 出场位置
+
+  /** 点 (x, z) 是否在房间里（checkRoom = false 时不管）、并且离家具至少 margin 米 */
+  fun isFree(x: Float, z: Float, margin: Float, checkRoom: Boolean = true): Boolean {
+    val r = room
+    if (checkRoom && hasRoom && r != null) {
+      try {
+        if (!r.isPositionInRoom(Vector3(x, floorY + 0.3f, z), false)) return false
+      } catch (_: Throwable) {}
+    }
+    return furniture.none { it.contains(x, z, margin) }
+  }
+
+  /**
+   * 选择出场方式。
+   * @param user 孩子站的位置（地面上）
+   * @param forward 孩子面朝的水平方向
+   * @param hideHeight 恐龙要藏起来需要的遮挡高度（米）
+   * @param halfLength 恐龙身长的一半（米）
+   * @param front 恐龙原点到鼻子尖的距离（米）：出生点要让鼻子也藏在墙/沙发后面
+   */
+  fun chooseEntrance(user: Vector3, forward: Vector3, hideHeight: Float, halfLength: Float, front: Float, preferCouch: Boolean): Entrance {
+    val u = Vector3(user.x, floorY, user.z)
+    if (hasRoom) {
+      // 1) 能藏住恐龙的沙发/柜子/桌子：恐龙从它后面走出来
+      if (preferCouch) {
+        val candidates =
+            furniture
+                .filter { it.top - floorY >= hideHeight * 0.9f }
+                .filter {
+                  val d = Vector3(it.cx, floorY, it.cz) - u
+                  d.length() in 1.2f..6f && d.normalize().dot(forward) > -0.2f
+                }
+                .sortedBy { box ->
+                  val d = Vector3(box.cx, floorY, box.cz) - u
+                  val pref = if (box.label.contains("COUCH")) 0f else 1f
+                  pref * 2f + d.length() - d.normalize().dot(forward) * 2f
+                }
+        for (box in candidates) {
+          val toBox = Vector3(box.cx - u.x, 0f, box.cz - u.z).normalize()
+          // 沙发"后面"：从孩子看过去，沙发远端再往后一点
+          val depth = abs(toBox.x) * (box.maxX - box.minX) / 2f + abs(toBox.z) * (box.maxZ - box.minZ) / 2f
+          val behind = Vector3(box.cx, floorY, box.cz) + toBox * (depth + halfLength + 0.25f)
+          // 走到沙发侧面再出来：往左右找一边是空地的
+          val side = Vector3(-toBox.z, 0f, toBox.x)
+          val sideExtent = abs(side.x) * (box.maxX - box.minX) / 2f + abs(side.z) * (box.maxZ - box.minZ) / 2f
+          for (sgn in listOf(1f, -1f)) {
+            val out = Vector3(box.cx, floorY, box.cz) + side * (sgn * (sideExtent + halfLength * 0.6f + 0.3f)) - toBox * 0.3f
+            if (isFree(out.x, out.z, 0.2f)) {
+              return Entrance(behind, out, "从${labelZh(box.label)}后面走出来")
+            }
+          }
+        }
+      }
+      // 2) 从墙里走出来：选孩子面前（或侧面）离得够远的墙
+      val wall =
+          walls
+              .filter { (u - it.center).dot(it.inward) > 1.5f }
+              .maxByOrNull { w ->
+                val toWall = Vector3(w.center.x - u.x, 0f, w.center.z - u.z)
+                val dist = toWall.length()
+                toWall.normalize().dot(forward) * 2f + min(dist, 5f) * 0.4f
+              }
+      if (wall != null) {
+        // 墙上离孩子最近的点（限制在墙的宽度内）
+        val rel = u - wall.center
+        val along = rel.dot(wall.right).coerceIn(-wall.width / 2f + 0.4f, wall.width / 2f - 0.4f)
+        val onWall = Vector3(wall.center.x, floorY, wall.center.z) + wall.right * along
+        val start = onWall - wall.inward * (front + 0.4f)
+        val reveal = onWall + wall.inward * 0.8f
+        return Entrance(start, reveal, "从墙里走出来")
+      }
+    }
+    // 3) 没有房间数据：从正前方远处走过来
+    val start = u + forward * (7f + halfLength)
+    val reveal = u + forward * 4f
+    return Entrance(start, reveal, "从远处走过来")
+  }
+
+  private fun labelZh(label: String): String =
+      when {
+        label.contains("COUCH") -> "沙发"
+        label.contains("TABLE") -> "桌子"
+        label.contains("STORAGE") -> "柜子"
+        label.contains("BED") -> "床"
+        else -> "家具"
+      }
+
+  fun flat(v: Vector3): Vector3 {
+    val l = sqrt(v.x * v.x + v.z * v.z)
+    return if (l < 1e-4f) Vector3(0f, 0f, 1f) else Vector3(v.x / l, 0f, v.z / l)
+  }
+}

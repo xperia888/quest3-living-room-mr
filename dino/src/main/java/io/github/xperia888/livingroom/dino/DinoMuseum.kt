@@ -263,6 +263,23 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     updateCard(head, dt)
     updateRuler(head, dt, hands)
     updateMessage(head, dt)
+    debugLog(head, hands, dt)
+  }
+
+  private var debugTimer = 1f
+
+  /** 每 5 秒打一行位置日志（adb logcat -s DinoMuseum），排查"看不到"之类的问题 */
+  private fun debugLog(head: Pose, hands: List<Vector3>, dt: Float) {
+    debugTimer -= dt
+    if (debugTimer > 0f) return
+    debugTimer = 5f
+    val d = current
+    Log.i(
+        TAG,
+        "dbg head=${head.t} fwd=${head.forward()} shelf=$shelfPos yaw=$shelfYaw hidden=$shelfHidden " +
+            "mini0=${if (minis.isNotEmpty()) miniPos(0) else null} hands=$hands msg=$currentMsg " +
+            "dino=${d?.species?.id} state=${d?.state} pos=${d?.pos} scale=${d?.scale} card=${card?.visible}",
+    )
   }
 
   // ------------------------------------------------------------------ 展台

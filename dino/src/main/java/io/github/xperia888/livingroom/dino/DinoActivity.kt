@@ -78,6 +78,18 @@ class DinoActivity : AppSystemActivity() {
   private fun loadRoom() {
     if (!sceneReady || roomRequested) return
     roomRequested = true
+    // 世界锁定会移动整个场景坐标去对齐房间锚点；我们的内容跟着头走，不需要它，默认关掉
+    try {
+      mruk.setWorldLockingEnabled(DinoDebug.worldLock)
+      Log.i(TAG, "worldLocking=${mruk.isWorldLockingEnabled()}")
+    } catch (t: Throwable) {
+      Log.w(TAG, "setWorldLockingEnabled failed", t)
+    }
+    if (DinoDebug.noRoom) {
+      Log.i(TAG, "debug.dino.noroom=1: skip room scan")
+      roomResult = 2
+      return
+    }
     try {
       mruk.loadSceneFromDevice().whenComplete { result, err ->
         // 结果在别的线程回来；交给下一帧在场景线程里处理

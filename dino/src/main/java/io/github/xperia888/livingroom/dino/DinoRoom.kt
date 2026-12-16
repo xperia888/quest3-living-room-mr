@@ -59,7 +59,7 @@ data class Entrance(
 class DinoRoom(private val activity: AppSystemActivity) {
   companion object {
     private const val TAG = "DinoRoom"
-    /** true = 用真实的墙和家具挡住恐龙。如果在头显里看到奇怪的黑块，可改成 false。 */
+    /** true = 用真实的墙和家具挡住恐龙。也可以用 adb 关掉，见 DinoDebug.kt。 */
     const val USE_OCCLUSION = true
   }
 
@@ -84,9 +84,14 @@ class DinoRoom(private val activity: AppSystemActivity) {
       if (ceilingY - floorY < 1.8f) ceilingY = floorY + 2.6f
       readWalls(r)
       readFurniture(r)
-      if (USE_OCCLUSION) buildOccluders(r)
+      val occ = USE_OCCLUSION && DinoDebug.occlusion
+      if (occ) buildOccluders(r)
       hasRoom = true
-      Log.i(TAG, "room loaded: floor=$floorY ceiling=$ceilingY walls=${walls.size} furniture=${furniture.size}")
+      val b = r.roomBounds
+      Log.i(TAG, "room loaded: floor=$floorY ceiling=$ceilingY walls=${walls.size} furniture=${furniture.size} occlusion=$occ")
+      Log.i(TAG, "room bounds min=${b.min} max=${b.max} roomAnchorPose=${try { getAbsoluteTransform(r.entity!!) } catch (t: Throwable) { "?" }}")
+      for ((i, w) in walls.withIndex()) Log.i(TAG, "wall $i center=${w.center} inward=${w.inward} w=${w.width} h=${w.height}")
+      for ((i, f) in furniture.withIndex()) Log.i(TAG, "furniture $i ${f.label} x=${f.minX}..${f.maxX} z=${f.minZ}..${f.maxZ} top=${f.top}")
     } catch (t: Throwable) {
       Log.e(TAG, "room load failed", t)
       hasRoom = false

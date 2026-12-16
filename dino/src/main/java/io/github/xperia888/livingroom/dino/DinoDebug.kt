@@ -4,7 +4,7 @@
 //   关掉：                     adb shell setprop debug.dino.occlusion 0
 //   不读房间扫描：           adb shell setprop debug.dino.noroom 1
 //   大恐龙用静态模型（不带动画）：adb shell setprop debug.dino.static 1
-//   打开 MRUK 世界锁定：     adb shell setprop debug.dino.worldlock 1（默认关）
+//   关掉 MRUK 世界锁定：     adb shell setprop debug.dino.worldlock 0（默认开：让扫描的房间和真实房间对齐）
 
 package io.github.xperia888.livingroom.dino
 
@@ -23,7 +23,7 @@ object DinoDebug {
     get() = prop("debug.dino.occlusion", "0") != "0"
 
   val worldLock: Boolean
-    get() = prop("debug.dino.worldlock", "0") == "1"
+    get() = prop("debug.dino.worldlock", "1") != "0"
 
   val staticDinos: Boolean
     get() = prop("debug.dino.static", "0") == "1"

@@ -43,6 +43,7 @@ import com.meta.spatial.toolkit.Visible
 import com.meta.spatial.toolkit.getAbsoluteTransform
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -92,7 +93,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 碰撞球最小半径（米），小行星也要好抓 */
     private const val MIN_GRAB_RADIUS = 0.06f
     /** 月球紧挨着地球，碰撞球小一点，免得抓地球时抓到月球 */
-    private const val MOON_GRAB_RADIUS = 0.02f
+    private const val MOON_GRAB_RADIUS = 0.028f
+    /** 手离地球或月球多近（米）时，月球自动让开 */
+    private const val MOON_REACH = 0.22f
+    /** 地球拿在手里时，月球放大的倍数 */
+    private const val MOON_WITH_EARTH_SCALE = 2f
     private const val EARTH_GRAB_RADIUS = 0.04f
 
     private const val TAG_W = 0.16f
@@ -167,6 +172,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var curRot = Quaternion()
     /** 卫星（月球）绕着转的那颗行星 */
     var parent: Body? = null
+    /** 0..1：手靠近地球时月球"让开"的程度 */
+    var spread = 0f
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -563,12 +570,45 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     }
   }
 
+  /**
+   * 月球和地球挨得很近，不好抓：手伸到地球或月球附近时，月球慢慢移到地球旁边
+   * （从你的角度看在地球的左边或右边，不会躲在地球后面），并离地球远一倍多，
+   * 这样两个都容易抓到；手拿开后再慢慢回到原来的轨道上。
+   */
+  private fun updateMoonSpread(b: Body, head: Pose, dt: Float) {
+    val earth = b.parent ?: return
+    val near =
+        !earth.held &&
+            try {
+              handEntities().any { h ->
+                val p = handPos(h)
+                p.distanceTo(earth.pos) < MOON_REACH || p.distanceTo(b.pos) < MOON_REACH
+              }
+            } catch (t: Throwable) {
+              false
+            }
+    b.spread = approach(b.spread, if (near) 1f else 0f, dt, 3f)
+    // 地球拿在手里时，月球也转到地球旁边（不躲在后面）
+    val steer = if (earth.held) 1f else b.spread
+    if (steer <= 0.001f) return
+    // 目标角度：地球的正左或正右（看月球现在在哪一边）
+    val view = Vector3(earth.pos.x - head.t.x, 0f, earth.pos.z - head.t.z)
+    if (view.length() < 1e-3f) return
+    val right = UP.cross(view.normalize()).normalize()
+    val cur = Vector3(cos(b.angle), 0f, -sin(b.angle))
+    val side = if (cur.dot(right) >= 0f) right else right * -1f
+    val want = atan2(-side.z, side.x)
+    var d = want - b.angle
+    d -= 2f * PI.toFloat() * kotlin.math.round(d / (2f * PI.toFloat()))
+    b.angle += d * (1f - exp(-4f * dt)) * steer
+  }
+
   private fun orbitTarget(b: Body): Vector3 {
     if (b.body.isSun) return center
     b.parent?.let { p ->
-      // 月球绕地球转（轨道面相对黄道倾斜约 5°），跟着地球在轨道上的位置走
-      val c = orbitTarget(p)
-      val r = b.layout.orbitRadius
+      // 月球绕地球转（轨道面相对黄道倾斜约 5°），跟着地球走；地球被拿起时绕着手里的地球转
+      val c = if (p.held) p.pos else orbitTarget(p)
+      val r = b.layout.orbitRadius * (if (p.held) 3f else 1f + 1.3f * b.spread)
       return Vector3(c.x + cos(b.angle) * r, c.y + sin(b.angle) * r * 0.09f, c.z - sin(b.angle) * r)
     }
     val r = b.layout.orbitRadius
@@ -681,6 +721,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     for (b in bodies) {
       val heldNow = isHeld(b)
       b.hovered = isHovered(b)
+      if (b.parent != null && !heldNow) updateMoonSpread(b, head, dt)
       if (!frozen) {
         if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
         // 自转不停，看起来一直在"活动"；被抓着时停止自转，由手来转
@@ -751,10 +792,15 @@ class SolarSystemController(private val activity: AppSystemActivity) {
               cloudRot = rot
               if (b.returnT >= 1f) b.returnT = -1f
               p
+            } else if (b.parent != null) {
+              // 月球平滑地跟过去（地球被拿起、或让开时不会瞬移）
+              b.pos.lerp(target, 1f - exp(-10f * dt))
             } else {
               target
             }
-        val want = b.layout.diameter * (if (b.hovered) 1.2f else 1f)
+        // 地球被拿在手里时，月球也跟着放大一些，绕着手里的地球转，用另一只手就能捏住
+        val withEarth = if (b.parent?.held == true) MOON_WITH_EARTH_SCALE else 1f
+        val want = b.layout.diameter * withEarth * (if (b.hovered) 1.2f else 1f)
         b.diameter = approach(b.diameter, want, dt, 6f)
         b.entity.setComponent(Transform(Pose(b.pos, rot)))
         b.entity.setComponent(Scale(Vector3(b.diameter)))

@@ -44,24 +44,38 @@ object SolarLayout {
   private const val MIN_GAP = 0.025f
   private const val GOLDEN_ANGLE = 2.39996f
 
-  fun compute(radius: Float): SystemLayout {
+  /**
+   * 通用布局：给任意一颗恒星和它的行星（按离恒星从近到远排）算大小和轨道。
+   * 太阳系用默认参数；其他星系（如开普勒-90）也可以用。
+   */
+  fun compute(
+      radius: Float,
+      planets: List<CelestialBody> = SolarSystemCatalog.PLANETS,
+      star: CelestialBody = SolarSystemCatalog.SUN,
+  ): SystemLayout {
     val r = radius.coerceIn(MIN_RADIUS, MAX_RADIUS)
     var scale = lerp(0.6f, 1f, invLerp(MIN_RADIUS, MAX_RADIUS, r))
     var result: SystemLayout? = null
     for (attempt in 0 until 12) {
-      val layout = tryLayout(r, scale)
+      val layout = tryLayout(r, scale, planets, star)
       if (layout != null) {
         result = layout
         break
       }
       scale *= 0.9f
     }
-    return result ?: tryLayout(r, scale, force = true)!!
+    return result ?: tryLayout(r, scale, planets, star, force = true)!!
   }
 
-  private fun tryLayout(r: Float, scale: Float, force: Boolean = false): SystemLayout? {
+  private fun tryLayout(
+      r: Float,
+      scale: Float,
+      allPlanets: List<CelestialBody>,
+      star: CelestialBody,
+      force: Boolean = false,
+  ): SystemLayout? {
     // 冥王星不参与间距分配（否则所有行星都要缩小），放在海王星外面一点
-    val planets = SolarSystemCatalog.PLANETS.filter { it.id != "pluto" }
+    val planets = allPlanets.filter { it.id != "pluto" }
     val n = planets.size
     val ds = planets.map { diameterOf(it, scale) }
     val ext = planets.mapIndexed { i, p -> extentOf(p, ds[i]) }
@@ -97,7 +111,7 @@ object SolarLayout {
           )
         }
     val withPluto =
-        SolarSystemCatalog.PLANETS.firstOrNull { it.id == "pluto" }?.let { p ->
+        allPlanets.firstOrNull { it.id == "pluto" }?.let { p ->
           val d = diameterOf(p, scale)
           list +
               PlanetLayout(
@@ -112,12 +126,12 @@ object SolarLayout {
         } ?: list
     val sun =
         PlanetLayout(
-            body = SolarSystemCatalog.SUN,
+            body = star,
             diameter = sunD,
             inspectDiameter = 0.32f,
             orbitRadius = 0f,
             orbitSeconds = 0f,
-            spinSeconds = spinSecondsOf(SolarSystemCatalog.SUN),
+            spinSeconds = spinSecondsOf(star),
             startAngle = 0f,
         )
     return SystemLayout(r, sun, withPluto)

@@ -135,6 +135,14 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         "这是 TRAPPIST-1 星系，离我们 40 光年：一颗红矮星和 7 颗像地球一样大的岩石行星。行星表面是想象图。",
         "This is TRAPPIST-1, 40 light-years away: a red dwarf star and seven Earth-sized rocky planets. Their surfaces are artist's impressions.",
     ),
+    SYSTEM_KEPLER90(
+        "这是开普勒-90 星系，离我们约 2,800 光年：一颗像太阳的恒星，也有 8 颗行星！行星表面是想象图。",
+        "This is Kepler-90, about 2,800 light-years away: a Sun-like star that also has 8 planets! Their surfaces are artist's impressions.",
+    ),
+    SYSTEM_PROXIMA(
+        "这是比邻星，离太阳最近的恒星（4.2 光年）。它的行星 b 在宜居带里。行星表面是想象图。",
+        "This is Proxima Centauri, the closest star to the Sun (4.2 light-years). Its planet b is in the habitable zone. Surfaces are artist's impressions.",
+    ),
     SESSION_OVER(
         "今天的太空旅行结束啦！摘下头显，让眼睛休息一下吧。",
         "That's all for today's space trip! Take off the headset and rest your eyes.",
@@ -226,6 +234,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private lateinit var switcher: Entity
   private lateinit var switcherTag: Entity
   private var switcherHeld = false
+  private lateinit var warp: WarpEffect
+  private var warpSwitched = true
+  /** 星系大小比例（星际穿越时 1 → 0 → 1） */
+  private var appear = 1f
+  private var pendingSystemMsg: Msg? = null
   private val grabEnabled = HashMap<Long, Boolean>()
   private var following = false
   private var offTimer = 0f
@@ -251,12 +264,16 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     solar.firstOrNull { it.body.id == "moon" }?.parent = solar.firstOrNull { it.body.id == "earth" }
     val tl = Trappist.layout()
     val trappist = createBodies(listOf(Trappist.STAR) + Trappist.PLANETS, listOf(tl.sun) + tl.planets)
-    systems += solar
-    systems += trappist
-    systemLayouts += layout
-    systemLayouts += tl
+    val kl = ExoSystems.kepler90Layout()
+    val kepler = createBodies(listOf(ExoSystems.KEPLER90_STAR) + ExoSystems.KEPLER90_PLANETS, listOf(kl.sun) + kl.planets)
+    val pl = ExoSystems.proximaLayout()
+    val proxima = createBodies(listOf(ExoSystems.PROXIMA_STAR) + ExoSystems.PROXIMA_PLANETS, listOf(pl.sun) + pl.planets)
+    systems += listOf(solar, trappist, kepler, proxima)
+    systemLayouts += listOf(layout, tl, kl, pl)
     bodies.addAll(solar)
     deactivate(trappist)
+    deactivate(kepler)
+    deactivate(proxima)
 
     note =
         quadEntity("mesh://note", NOTE_W, NOTE_H) {
@@ -270,6 +287,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
     rebuildOrbits()
     sunActivity = SunActivity(activity).also { it.create() }
+    warp = WarpEffect(activity).also { it.create() }
     createMover()
   }
 
@@ -366,7 +384,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val swatch = body.swatch
       body.card = quadEntity("mesh://card/${b.id}", CARD_W, CARD_H) { Textures.infoCard(b, swatch) }
       setVisible(body.card, false)
-      body.locked = Trappist.isTrappistPlanet(b.id)
+      body.locked = ExoSystems.isLocked(b.id)
       out += body
     }
     return out
@@ -385,7 +403,26 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     }
   }
 
-  /** 换到下一个星系：太阳系 ↔ TRAPPIST-1。 */
+  /** 星际穿越的时间线：旧星系缩没 → 换星系 → 光线飞过 → 新星系长出来 → 显示介绍 */
+  private fun updateWarp(head: Pose, dt: Float) {
+    if (!warp.active) {
+      appear = 1f
+      return
+    }
+    warp.tick(dt, head)
+    if (!warpSwitched && (warp.t >= WarpEffect.SWITCH_AT || !warp.active)) {
+      switchSystem()
+      warpSwitched = true
+    }
+    appear = warp.appear()
+    if (!warp.active) {
+      appear = 1f
+      pendingSystemMsg?.let { showMessage(it, 7f) }
+      pendingSystemMsg = null
+    }
+  }
+
+  /** 换到下一个星系：太阳系 → TRAPPIST-1 → 开普勒-90 → 比邻星 → 太阳系。 */
   private fun switchSystem() {
     deactivate(bodies)
     systemIndex = (systemIndex + 1) % systems.size
@@ -400,7 +437,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.pos = orbitTarget(b)
     }
     rebuildOrbits()
-    showMessage(if (systemIndex == 0) Msg.SYSTEM_SOLAR else Msg.SYSTEM_TRAPPIST, 6f)
+    pendingSystemMsg =
+        when (systemIndex) {
+          0 -> Msg.SYSTEM_SOLAR
+          1 -> Msg.SYSTEM_TRAPPIST
+          2 -> Msg.SYSTEM_KEPLER90
+          else -> Msg.SYSTEM_PROXIMA
+        }
     Log.i(TAG, "Switched to system $systemIndex")
   }
 
@@ -526,9 +569,14 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   /** 换星系按钮：在把手右边（从你的角度看）；捏住的那一刻换星系，松开后才能再换。 */
   private fun updateSwitcher(head: Pose) {
-    val canUse = !hidden && activeBody == null && !moverHeld
+    val canUse = !hidden && activeBody == null && !moverHeld && !warp.active
     val held = canUse && isGrabbed(switcher)
-    if (held && !switcherHeld) switchSystem()
+    if (held && !switcherHeld) {
+      // 星际穿越：沿着"人 → 星系"的方向冲出去
+      val dir = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
+      warp.start(head, if (dir.length() < 1e-3f) RoomPlacement.flatForward(head) else dir)
+      warpSwitched = false
+    }
     switcherHeld = held
     val view = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
     val right = if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
@@ -550,7 +598,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val min = when (id) {
       "moon" -> MOON_GRAB_RADIUS
       "earth" -> EARTH_GRAB_RADIUS
-      else -> if (Trappist.isTrappistPlanet(id)) 0.035f else MIN_GRAB_RADIUS
+      else -> if (id.startsWith("kepler90")) 0.028f else if (ExoSystems.isLocked(id)) 0.035f else MIN_GRAB_RADIUS
     }
     return max(0.55f, min / diameter)
   }
@@ -658,6 +706,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     if (!bodies.any { it.held || it.hovered } && !moverHeld) adjustDistance(head, dt) else pinchStart = null
     updateMover(head, dt)
+    updateWarp(head, dt)
     updateFollow(head, dt)
 
     if (reminder.tick(dt)) applyReminderState()
@@ -671,7 +720,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.cloudFlow?.tick(dt, run, b.held)
       b.ringFlow?.tick(dt, run, b.held)
     }
-    sunActivity.tick(dt, sun.pos, sun.diameter, sun.curRot, head, !hidden)
+    val sunScale = if (sun.held) 1f else appear
+    sunActivity.tick(dt, sun.pos, sun.diameter * sunScale, sun.curRot, head, !hidden && sunScale > 0.05f)
     logGrabDebug(dt)
     updateLabels(head, dt)
     updateMessage(head, dt)
@@ -827,11 +877,17 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     b.angle += d * (1f - exp(-4f * dt)) * steer
   }
 
+  /** 星系的轨道位置；星际穿越时整体按 appear 缩放（从中心缩没、再长出来） */
   private fun orbitTarget(b: Body): Vector3 {
+    val raw = orbitTargetRaw(b)
+    return if (appear >= 0.999f) raw else center + (raw - center) * appear
+  }
+
+  private fun orbitTargetRaw(b: Body): Vector3 {
     if (b.body.isSun) return center
     b.parent?.let { p ->
       // 月球绕地球转（轨道面相对黄道倾斜约 5°），留在地球的轨道位置上；地球被拿起时月球不跟着走
-      val c = orbitTarget(p)
+      val c = orbitTargetRaw(p)
       val r = b.layout.orbitRadius * (1f + 1.3f * b.spread)
       return Vector3(c.x + cos(b.angle) * r, c.y + sin(b.angle) * r * 0.09f, c.z - sin(b.angle) * r)
     }
@@ -993,7 +1049,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val grabbedNow = if (moverHeld) emptyList() else bodies.filter { isHeld(it) }
     val active = activeBody?.takeIf { it in grabbedNow } ?: grabbedNow.firstOrNull()
     activeBody = active
-    for (b in bodies) setGrabEnabled(b.entity, !hidden && !moverHeld && (active == null || b === active))
+    for (b in bodies) setGrabEnabled(b.entity, !hidden && !moverHeld && !warp.active && (active == null || b === active))
     for (b in bodies) {
       val heldNow = b === active
       b.hovered = isHovered(b)
@@ -1083,7 +1139,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         val want = b.layout.diameter * (if (b.hovered) 1.2f else 1f)
         b.diameter = approach(b.diameter, want, dt, 6f)
         b.entity.setComponent(Transform(Pose(b.pos, rot)))
-        b.entity.setComponent(Scale(Vector3(b.diameter)))
+        b.entity.setComponent(Scale(Vector3(b.diameter * appear)))
         if (b.cardTimer > 0f) b.cardTimer -= dt
       }
       b.held = heldNow
@@ -1098,11 +1154,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         val inv = ringRot.inverse()
         val view = (head.t - b.pos).let { if (it.length() < 1e-3f) Vector3(0f, 0f, 1f) else it.normalize() }
         b.ringFlow?.setLighting((inv * LIGHT_DIR).normalize(), (inv * view).normalize())
-        ring.setComponent(Scale(Vector3(b.diameter)))
+        ring.setComponent(Scale(Vector3(b.diameter * (if (heldNow) 1f else appear))))
       }
       b.clouds?.let { c ->
         c.setComponent(Transform(Pose(b.pos, cloudRot)))
-        c.setComponent(Scale(Vector3(b.diameter * 1.015f)))
+        c.setComponent(Scale(Vector3(b.diameter * 1.015f * (if (heldNow) 1f else appear))))
       }
     }
   }
@@ -1141,13 +1197,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         // 光晕放在星球中心、正对眼睛，中间部分会被星球本身挡住，只露出外圈；日冕跟着太阳的姿态转
         val roll = if (b.body.isSun) elapsed * 2f + 15f * sin(elapsed * 0.21f) else elapsed * 4f
         h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, roll))))
-        h.setComponent(Scale(Vector3(size)))
+        h.setComponent(Scale(Vector3(size * (if (b.held) 1f else appear))))
       }
       b.halo2?.let { h ->
         setVisible(h, show)
         val pulse = 1f + 0.06f * sin(elapsed * 0.7f + 1f)
         h.setComponent(Transform(Pose(b.pos, Quaternion.lookRotation(b.pos - head.t, UP) * Quaternion(0f, 0f, -elapsed * 3f + 20f * sin(elapsed * 0.17f)))))
-        h.setComponent(Scale(Vector3(b.diameter * 3.6f * pulse)))
+        h.setComponent(Scale(Vector3(b.diameter * 3.6f * pulse * (if (b.held) 1f else appear))))
       }
 
       b.explosion?.tick(dt, b.pos, head)
@@ -1162,7 +1218,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             .maxByOrNull { it.lastGrabTime }
     for (b in bodies) {
       // 月球离地球很近，名字牌只在手靠近月球时显示，免得和地球的挡在一起
-      val showTag = !hidden && b !== cardBody && (b.parent == null || b.hovered)
+      val showTag = !hidden && !warp.active && b !== cardBody && (b.parent == null || b.hovered)
       setVisible(b.tag, showTag)
       if (showTag) {
         val p = b.pos + UP * (b.diameter / 2f + 0.045f)
@@ -1176,7 +1232,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       }
     }
 
-    setVisible(note, !hidden && cardBody !== sun)
+    setVisible(note, !hidden && !warp.active && cardBody !== sun)
     if (!hidden) {
       val p = sun.pos + UP * (sun.diameter / 2f + 0.11f)
       note.setComponent(Transform(Pose(p, facing(p, head))))
@@ -1184,6 +1240,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     setVisible(orbits, !hidden)
     orbits.setComponent(Transform(Pose(Vector3(center.x, center.y - 0.002f, center.z), Quaternion(-90f, 0f, 0f))))
+    orbits.setComponent(Scale(Vector3(max(0.001f, appear))))
   }
 
   // ---------------------------------------------------------------- 提示牌

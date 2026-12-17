@@ -24,6 +24,8 @@ object PlanetTextures {
       when (id) {
         "venus" -> "2k_venus_atmosphere.jpg"
         "earth" -> "2k_earth_daymap.jpg"
+        // 开普勒-90 和太阳很像，借用太阳的贴图
+        "kepler90" -> "2k_sun.jpg"
         else -> "2k_$id.jpg"
       }
 
@@ -46,7 +48,7 @@ object PlanetTextures {
           ?: when (body.id) {
             "moon" -> Bitmap.createBitmap(MoonSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
             "pluto" -> Bitmap.createBitmap(PlutoSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
-            else -> if (Trappist.isTrappistPlanet(body.id)) Trappist.surface(body.id) else Textures.surface(body.style, seed = seed)
+            else -> ExoSystems.surface(body.id) ?: Textures.surface(body.style, seed = seed)
           }
 
   /** 地球云层：把云图的亮度当作透明度（白云，其余透明）。没有贴图时返回 null。 */

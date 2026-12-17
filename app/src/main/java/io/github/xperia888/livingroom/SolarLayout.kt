@@ -60,7 +60,8 @@ object SolarLayout {
   }
 
   private fun tryLayout(r: Float, scale: Float, force: Boolean = false): SystemLayout? {
-    val planets = SolarSystemCatalog.PLANETS
+    // 冥王星不参与间距分配（否则所有行星都要缩小），放在海王星外面一点
+    val planets = SolarSystemCatalog.PLANETS.filter { it.id != "pluto" }
     val n = planets.size
     val ds = planets.map { diameterOf(it, scale) }
     val ext = planets.mapIndexed { i, p -> extentOf(p, ds[i]) }
@@ -95,6 +96,20 @@ object SolarLayout {
               startAngle = (i + 1) * GOLDEN_ANGLE,
           )
         }
+    val withPluto =
+        SolarSystemCatalog.PLANETS.firstOrNull { it.id == "pluto" }?.let { p ->
+          val d = diameterOf(p, scale)
+          list +
+              PlanetLayout(
+                  body = p,
+                  diameter = d,
+                  inspectDiameter = inspectDiameterOf(p),
+                  orbitRadius = orbits[n - 1] + ext[n - 1] + d / 2f + 0.06f,
+                  orbitSeconds = 30f * sqrt(p.orbitPeriodDays / 365.26f),
+                  spinSeconds = spinSecondsOf(p),
+                  startAngle = (n + 1) * GOLDEN_ANGLE,
+              )
+        } ?: list
     val sun =
         PlanetLayout(
             body = SolarSystemCatalog.SUN,
@@ -105,12 +120,14 @@ object SolarLayout {
             spinSeconds = spinSecondsOf(SolarSystemCatalog.SUN),
             startAngle = 0f,
         )
-    return SystemLayout(r, sun, list)
+    return SystemLayout(r, sun, withPluto)
   }
 
   private fun k(p: CelestialBody) = sqrt(p.radiusKm / SolarSystemCatalog.LARGEST_PLANET_RADIUS_KM)
 
   private fun diameterOf(p: CelestialBody, scale: Float): Float {
+    // 冥王星比水星还小，单独给一个最小尺寸
+    if (p.id == "pluto") return SMALLEST_D * 0.75f * scale
     // 水星 k≈0.19，木星 k=1；把 k 线性映射到 [最小, 最大] 直径
     val kMin = sqrt(2439.7f / SolarSystemCatalog.LARGEST_PLANET_RADIUS_KM)
     val t = invLerp(kMin, 1f, k(p))

@@ -61,6 +61,7 @@ object Textures {
           if (spots > 0.72f) c = scale(c, 0.75f) // 太阳黑子（简化）
           c
         }
+        SurfaceStyle.PLUTO -> mix(rgb(0.62f, 0.50f, 0.38f), rgb(0.90f, 0.82f, 0.70f), fbm(x * 4, y * 4, z * 4, 4))
         SurfaceStyle.MOON -> {
           // 浅灰色高地 + 大片暗色"月海" + 环形山
           val n = fbm(x * 5, y * 5, z * 5, 5)

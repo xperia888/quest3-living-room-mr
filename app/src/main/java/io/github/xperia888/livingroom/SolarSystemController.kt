@@ -485,7 +485,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     orbitVersion++
     val uri = "mesh://orbits/$orbitVersion"
     val radii = layout.planets.map { it.orbitRadius }
-    val half = layout.radius
+    val half = max(layout.radius, layout.outerExtent + 0.02f)
     activity.registerMeshCreator(uri) { _: Entity ->
       SceneMesh.quad(Vector3(-half, -half, 0f), Vector3(half, half, 0f), quadMaterial(Textures.orbitLines(radii, half)))
     }

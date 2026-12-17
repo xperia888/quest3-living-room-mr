@@ -1,5 +1,5 @@
 // 文件位置：app/src/main/java/io/github/xperia888/livingroom/CelestialData.kt
-// 作用：太阳和 8 颗行星的科学数据、中英文名称、儿童小知识。
+// 作用：太阳、8 颗行星、矮行星冥王星和月球的科学数据、中英文名称、儿童小知识。
 // 数据来源：NASA Planetary Fact Sheet（https://nssdc.gsfc.nasa.gov/planetary/factsheet/）
 // 想改名称或小知识，只改这个文件就行。
 
@@ -17,6 +17,7 @@ enum class SurfaceStyle {
   URANUS,
   NEPTUNE,
   MOON,
+  PLUTO,
 }
 
 /** 一条中英双语小知识。 */
@@ -291,6 +292,34 @@ object SolarSystemCatalog {
               "科学家先用数学算出海王星在哪里，然后才用望远镜找到它。",
               "Scientists used math to work out where Neptune was before they found it with a telescope.",
           ),
+              ),
+      ),
+      // 冥王星：2006 年起归为"矮行星"，不是第 9 颗行星，名字牌上会写明
+      CelestialBody(
+          id = "pluto",
+          nameZh = "冥王星（矮行星）",
+          nameEn = "Pluto (dwarf planet)",
+          radiusKm = 1188.3f,
+          orbitAu = 39.48f,
+          orbitPeriodDays = 90560f,
+          rotationPeriodHours = 153.3f,
+          axialTiltDeg = 122.5f,
+          style = SurfaceStyle.PLUTO,
+          hasRings = false,
+          facts =
+              listOf(
+                  Fact(
+                      "冥王星以前被叫作第九大行星，2006 年科学家把它改称为“矮行星”。",
+                      "Pluto used to be called the ninth planet. In 2006 scientists renamed it a dwarf planet.",
+                  ),
+                  Fact(
+                      "冥王星比月球还小。它表面有一大块白色的“心形”冰原。",
+                      "Pluto is smaller than our Moon. It has a big white heart-shaped plain made of ice.",
+                  ),
+                  Fact(
+                      "冥王星离太阳很远很远，绕太阳一圈要 248 年。",
+                      "Pluto is very far from the Sun. One trip around the Sun takes 248 years.",
+                  ),
               ),
       ),
       )

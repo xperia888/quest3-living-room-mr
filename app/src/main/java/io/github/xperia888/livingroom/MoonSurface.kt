@@ -219,7 +219,7 @@ object MoonSurface {
   }
 
   /** 简单的 3D 值噪声（可重复），用于月面细节。 */
-  private class ValueNoise(seed: Int) {
+  class ValueNoise(seed: Int) {
     private val perm = IntArray(512)
     private val vals = FloatArray(256)
 

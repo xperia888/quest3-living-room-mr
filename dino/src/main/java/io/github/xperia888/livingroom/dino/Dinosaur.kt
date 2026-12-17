@@ -505,7 +505,7 @@ class Dinosaur(
     pos = pos + forward() * min(dist, v * dt)
     // 走路动画按实际速度加快/放慢，脚步和移动对上（不在地上"滑"）
     val natural = species.strideSpeed * scale
-    playFast(species.animWalk, (v / natural).coerceIn(0.5f, 3.5f), dt)
+    playFast(species.animWalk, (v / natural).coerceIn(0.5f, if (species.baby) 7f else 3.5f), dt)
     // 脚步声：每半个走路周期一步（跑步时更快）
     if (species.heavySteps) {
       stepTimer -= dt * (if (state == State.LEAVE) 2f else if (state == State.CHARGE) 2.2f else 1f)

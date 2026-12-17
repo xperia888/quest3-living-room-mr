@@ -46,7 +46,7 @@ object PlanetTextures {
           ?: when (body.id) {
             "moon" -> Bitmap.createBitmap(MoonSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
             "pluto" -> Bitmap.createBitmap(PlutoSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
-            else -> Textures.surface(body.style, seed = seed)
+            else -> if (Trappist.isTrappistPlanet(body.id)) Trappist.surface(body.id) else Textures.surface(body.style, seed = seed)
           }
 
   /** 地球云层：把云图的亮度当作透明度（白云，其余透明）。没有贴图时返回 null。 */
@@ -183,7 +183,7 @@ object PlanetTextures {
    * 日冕：不是一圈均匀的光，而是一条条长短不一的"冕流"（像花瓣一样向外伸出的光芒），
    * 中间夹着细细的放射状条纹。sunR = 太阳半径占贴图半径的比例。
    */
-  fun corona(sunR: Float, seed: Int, strength: Float, size: Int = 256): Bitmap {
+  fun corona(sunR: Float, seed: Int, strength: Float, size: Int = 256, red: Boolean = false): Bitmap {
     val rnd = java.util.Random(seed.toLong())
     val n = 7
     val ang = FloatArray(n) { rnd.nextFloat() * 6.2832f }
@@ -217,7 +217,8 @@ object PlanetTextures {
       a *= ((1f - r) / 0.25f).coerceIn(0f, 1f)
       val warm = (out / 0.3f).coerceIn(0f, 1f)
       px[y * size + x] =
-          Color.argb((a * 255).toInt().coerceIn(0, 255), 255, (238 - 60 * warm).toInt(), (205 - 120 * warm).toInt())
+          if (red) Color.argb((a * 255).toInt().coerceIn(0, 255), 255, (150 - 70 * warm).toInt(), (90 - 60 * warm).toInt())
+          else Color.argb((a * 255).toInt().coerceIn(0, 255), 255, (238 - 60 * warm).toInt(), (205 - 120 * warm).toInt())
     }
     return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
   }

@@ -486,7 +486,7 @@ object FlowProfiles {
         // 金星：云层超级自转，赤道快、两极慢，看起来像一个流动的"Y"字
         "venus" -> { lat -> 0.007f * cos(lat) }
         // 太阳：较差自转，赤道比两极转得快
-        "sun" -> { lat -> 0.004f * (1f - sin(lat) * sin(lat)) }
+        "sun", "trappist1" -> { lat -> 0.004f * (1f - sin(lat) * sin(lat)) }
         else -> null
       }
 

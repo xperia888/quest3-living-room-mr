@@ -18,6 +18,7 @@ enum class SurfaceStyle {
   NEPTUNE,
   MOON,
   PLUTO,
+  RED_DWARF,
 }
 
 /** 一条中英双语小知识。 */
@@ -41,6 +42,12 @@ data class CelestialBody(
     val style: SurfaceStyle,
     val hasRings: Boolean,
     val facts: List<Fact>,
+    /** 绕着转的恒星叫什么（信息卡上"离 xx 多远"） */
+    val hostZh: String = "太阳",
+    /** 表面是按科学推测画的想象图（没有真实照片） */
+    val imagined: Boolean = false,
+    /** 信息卡上的一行数据，不填就自动生成 */
+    val statsOverride: String? = null,
 ) {
   val isSun: Boolean
     get() = orbitAu <= 0f

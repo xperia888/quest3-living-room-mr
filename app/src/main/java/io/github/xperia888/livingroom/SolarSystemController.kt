@@ -127,6 +127,14 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         "休息一下吧！眨眨眼睛，看看远处的东西 20 秒。",
         "Time for a break! Blink and look at something far away for 20 seconds.",
     ),
+    SYSTEM_SOLAR(
+        "这是我们的太阳系：太阳、8 颗行星，还有矮行星冥王星和月球。",
+        "This is our Solar System: the Sun, 8 planets, dwarf planet Pluto and the Moon.",
+    ),
+    SYSTEM_TRAPPIST(
+        "这是 TRAPPIST-1 星系，离我们 40 光年：一颗红矮星和 7 颗像地球一样大的岩石行星。行星表面是想象图。",
+        "This is TRAPPIST-1, 40 light-years away: a red dwarf star and seven Earth-sized rocky planets. Their surfaces are artist's impressions.",
+    ),
     SESSION_OVER(
         "今天的太空旅行结束啦！摘下头显，让眼睛休息一下吧。",
         "That's all for today's space trip! Take off the headset and rest your eyes.",
@@ -175,6 +183,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var parent: Body? = null
     /** 0..1：手靠近地球时月球"让开"的程度 */
     var spread = 0f
+    /** 潮汐锁定：一面永远朝着恒星（TRAPPIST-1 的行星） */
+    var locked = false
     /** 双手拉伸后的放大倍数（相对抓起时的大小） */
     var zoom = 1f
 
@@ -209,6 +219,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private var heightOffset = 0f
   /** 现在正拿在手里的那颗星球（同一时间只允许一颗） */
   private var activeBody: Body? = null
+  /** 所有星系的天体和布局；bodies 是当前显示的那一组 */
+  private val systems = mutableListOf<List<Body>>()
+  private val systemLayouts = mutableListOf<SystemLayout>()
+  private var systemIndex = 0
+  private lateinit var switcher: Entity
+  private lateinit var switcherTag: Entity
+  private var switcherHeld = false
   private val grabEnabled = HashMap<Long, Boolean>()
   private var following = false
   private var offTimer = 0f
@@ -226,8 +243,39 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   // ---------------------------------------------------------------- 创建
 
   fun create() {
-    val all = listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON
-    val layouts = listOf(layout.sun) + layout.planets + moonLayout()
+    val solar =
+        createBodies(
+            listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON,
+            listOf(layout.sun) + layout.planets + moonLayout(),
+        )
+    solar.firstOrNull { it.body.id == "moon" }?.parent = solar.firstOrNull { it.body.id == "earth" }
+    val tl = Trappist.layout()
+    val trappist = createBodies(listOf(Trappist.STAR) + Trappist.PLANETS, listOf(tl.sun) + tl.planets)
+    systems += solar
+    systems += trappist
+    systemLayouts += layout
+    systemLayouts += tl
+    bodies.addAll(solar)
+    deactivate(trappist)
+
+    note =
+        quadEntity("mesh://note", NOTE_W, NOTE_H) {
+          Textures.noteTag("大小和距离不按真实比例", "Sizes and distances are not to scale")
+        }
+    for (m in Msg.values()) {
+      val e = quadEntity("mesh://msg/${m.name.lowercase()}", MSG_W, MSG_H) { Textures.messageCard(m.zh, m.en) }
+      setVisible(e, false)
+      messages[m] = e
+    }
+    orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
+    rebuildOrbits()
+    sunActivity = SunActivity(activity).also { it.create() }
+    createMover()
+  }
+
+  /** 给一组天体创建网格、贴图、碰撞球、名字牌和信息卡。 */
+  private fun createBodies(all: List<CelestialBody>, layouts: List<PlanetLayout>): List<Body> {
+    val out = mutableListOf<Body>()
     for ((i, b) in all.withIndex()) {
       val body = Body(layouts[i])
       val bmp = PlanetTextures.surface(activity, b, i + 1)
@@ -305,8 +353,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       // 光晕：太阳是两层会脉动的大光晕，有大气的行星是一圈贴着边缘的辉光
       if (b.isSun) {
         // 两层日冕（冕流分布不同），以不同速度慢慢转动、伸缩，冕流看起来在变化
-        body.halo = fadeQuadEntity("mesh://halo/sun", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3f, 11, 0.8f)))
-        body.halo2 = fadeQuadEntity("mesh://halo2/sun", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3.6f, 29, 0.45f)))
+        val red = b.style == SurfaceStyle.RED_DWARF
+        body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3f, 11, 0.8f, red = red)))
+        body.halo2 = fadeQuadEntity("mesh://halo2/${b.id}", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3.6f, 29, 0.45f, red = red)))
       } else {
         PlanetTextures.atmosphereColor(b.id)?.let { c ->
           body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.glow(c, 0.85f, 0.3f, 2.2f, size = 128)))
@@ -317,23 +366,42 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val swatch = body.swatch
       body.card = quadEntity("mesh://card/${b.id}", CARD_W, CARD_H) { Textures.infoCard(b, swatch) }
       setVisible(body.card, false)
-      bodies += body
+      body.locked = Trappist.isTrappistPlanet(b.id)
+      out += body
     }
+    return out
+  }
 
-    note =
-        quadEntity("mesh://note", NOTE_W, NOTE_H) {
-          Textures.noteTag("大小和距离不按真实比例", "Sizes and distances are not to scale")
-        }
-    for (m in Msg.values()) {
-      val e = quadEntity("mesh://msg/${m.name.lowercase()}", MSG_W, MSG_H) { Textures.messageCard(m.zh, m.en) }
-      setVisible(e, false)
-      messages[m] = e
+  /** 把一组天体整个藏起来（不显示、不能抓、移到看不见的地方）。 */
+  private fun deactivate(list: List<Body>) {
+    for (b in list) {
+      for (e in listOfNotNull(b.entity, b.inspect, b.ring, b.clouds, b.halo, b.halo2, b.tag, b.card)) setVisible(e, false)
+      setGrabEnabled(b.entity, false)
+      b.entity.setComponent(Transform(Pose(Vector3(0f, -10f, 0f))))
+      b.held = false
+      b.returnT = -1f
+      b.cardTimer = 0f
+      hoverSince.remove(b.entity.id)
     }
-    bodies.firstOrNull { it.body.id == "moon" }?.parent = bodies.firstOrNull { it.body.id == "earth" }
-    orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
+  }
+
+  /** 换到下一个星系：太阳系 ↔ TRAPPIST-1。 */
+  private fun switchSystem() {
+    deactivate(bodies)
+    systemIndex = (systemIndex + 1) % systems.size
+    bodies.clear()
+    bodies.addAll(systems[systemIndex])
+    layout = systemLayouts[systemIndex]
+    activeBody = null
+    for (b in bodies) {
+      setVisible(b.entity, !hidden)
+      b.ring?.let { setVisible(it, !hidden) }
+      b.clouds?.let { setVisible(it, !hidden) }
+      b.pos = orbitTarget(b)
+    }
     rebuildOrbits()
-    sunActivity = SunActivity(activity).also { it.create() }
-    createMover()
+    showMessage(if (systemIndex == 0) Msg.SYSTEM_SOLAR else Msg.SYSTEM_TRAPPIST, 6f)
+    Log.i(TAG, "Switched to system $systemIndex")
   }
 
   private fun createMover() {
@@ -357,6 +425,39 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             )
         )
     moverTag = quadEntity("mesh://tag/mover", TAG_W, TAG_H) { Textures.nameTag("握住移动太阳系", "Grab to move") }
+
+    // 换星系按钮：把手右边一颗淡紫色的小球，捏一下就换到另一个星系
+    val suri = "mesh://switcher"
+    activity.registerMeshCreator(suri) { _: Entity ->
+      val mat =
+          SceneMaterial(SceneTexture(switcherBitmap()), AlphaMode.TRANSLUCENT, SceneMaterial.UNLIT_SHADER).apply {
+            setSidedness(MaterialSidedness.DOUBLE_SIDED)
+          }
+      SceneMesh.sphere(0.5f, mat)
+    }
+    switcher =
+        Entity.create(
+            listOf(
+                Mesh(Uri.parse(suri), MeshCollision.LineTest),
+                Transform(Pose(Vector3(0f, -10f, 0f))),
+                Scale(Vector3(MOVER_D)),
+                Sphere(0.9f),
+                IsdkSphereCollider(0.9f),
+                Grabbable(true, GrabbableType.PIVOT_Y),
+            )
+        )
+    switcherTag = quadEntity("mesh://tag/switcher", TAG_W, TAG_H) { Textures.nameTag("捏一下换星系", "Switch star system") }
+  }
+
+  private fun switcherBitmap(): Bitmap {
+    val w = 64
+    val h = 32
+    val px = IntArray(w * h)
+    for (y in 0 until h) for (x in 0 until w) {
+      val star = ((x * 7 + y * 13) % 23 == 0)
+      px[y * w + x] = if (star) Color.argb(230, 255, 255, 255) else Color.argb(170, 190, 130, 255)
+    }
+    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
   }
 
   /** 把手的颜色：淡蓝色、半透明，几条横纹像握把 */
@@ -412,6 +513,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     moverHeld = held
     setVisible(mover, !hidden)
     setGrabEnabled(mover, !hidden && activeBody == null)
+    updateSwitcher(head)
     val showTag = !hidden && !held && isHoveredEntity(mover)
     setVisible(moverTag, showTag)
     if (showTag) {
@@ -422,13 +524,33 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   private fun isHoveredEntity(e: Entity): Boolean = hoverSince.containsKey(e.id)
 
+  /** 换星系按钮：在把手右边（从你的角度看）；捏住的那一刻换星系，松开后才能再换。 */
+  private fun updateSwitcher(head: Pose) {
+    val canUse = !hidden && activeBody == null && !moverHeld
+    val held = canUse && isGrabbed(switcher)
+    if (held && !switcherHeld) switchSystem()
+    switcherHeld = held
+    val view = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
+    val right = if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
+    val pos = center + MOVER_OFFSET + right * 0.09f
+    if (!held) switcher.setComponent(Transform(Pose(pos, Quaternion())))
+    setVisible(switcher, !hidden)
+    setGrabEnabled(switcher, canUse)
+    val showTag = !hidden && isHoveredEntity(switcher)
+    setVisible(switcherTag, showTag)
+    if (showTag) {
+      val tp = pos + UP * -(MOVER_D / 2f + 0.04f)
+      switcherTag.setComponent(Transform(Pose(tp, facing(tp, head))))
+    }
+  }
+
   /** IsdkSphereCollider 的半径是相对于物体自身（会随 Scale 一起缩放）。 */
   private fun grabRadiusLocal(diameter: Float, id: String): Float {
     // 地球和月球挨得很近，碰撞球都小一点，免得抓一个抓到另一个
     val min = when (id) {
       "moon" -> MOON_GRAB_RADIUS
       "earth" -> EARTH_GRAB_RADIUS
-      else -> MIN_GRAB_RADIUS
+      else -> if (Trappist.isTrappistPlanet(id)) 0.035f else MIN_GRAB_RADIUS
     }
     return max(0.55f, min / diameter)
   }
@@ -879,7 +1001,10 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (!frozen) {
         if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
         // 自转不停，看起来一直在"活动"；被抓着时停止自转，由手来转
-        if (!heldNow && b.parent != null) {
+        if (!heldNow && b.locked) {
+          // 潮汐锁定：贴图正中（经度 0°）永远朝着恒星
+          b.spinDeg = (b.angle * 180f / PI.toFloat() + 90f) % 360f
+        } else if (!heldNow && b.parent != null) {
           // 潮汐锁定：月球转过的角度 = 绕地球转过的角度，始终同一面朝地球
           b.spinDeg = (b.angle * 180f / PI.toFloat()) % 360f
         } else if (!heldNow) {

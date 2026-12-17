@@ -61,6 +61,10 @@ object Textures {
           if (spots > 0.72f) c = scale(c, 0.75f) // 太阳黑子（简化）
           c
         }
+        SurfaceStyle.RED_DWARF -> {
+          val n = fbm(x * 6, y * 6, z * 6, 4)
+          mix(rgb(0.85f, 0.22f, 0.05f), rgb(1.00f, 0.55f, 0.25f), n)
+        }
         SurfaceStyle.PLUTO -> mix(rgb(0.62f, 0.50f, 0.38f), rgb(0.90f, 0.82f, 0.70f), fbm(x * 4, y * 4, z * 4, 4))
         SurfaceStyle.MOON -> {
           // 浅灰色高地 + 大片暗色"月海" + 环形山
@@ -347,13 +351,16 @@ object Textures {
   /** 例如："直径 12,742 km · 离太阳 1 AU · 一年 365 天" */
   fun statsLine(b: CelestialBody): String {
     val d = String.format(java.util.Locale.US, "%,d", (b.radiusKm * 2).toInt())
+    b.statsOverride?.let { return it }
     if (b.isSun) return "直径 $d km · 太阳系的中心 the center of the Solar System"
     if (b.id == "moon") return "直径 $d km · 离地球约 38 万 km · 绕地球一圈约 27 天"
     val au = if (b.orbitAu < 10) String.format(java.util.Locale.US, "%.2f", b.orbitAu) else String.format(java.util.Locale.US, "%.1f", b.orbitAu)
     val year =
-        if (b.orbitPeriodDays < 1000) "一年 ${b.orbitPeriodDays.toInt()} 天"
+        if (b.orbitPeriodDays < 10) "一年 ${String.format(java.util.Locale.US, "%.1f", b.orbitPeriodDays)} 天"
+        else if (b.orbitPeriodDays < 1000) "一年 ${b.orbitPeriodDays.toInt()} 天"
         else "一年约 ${String.format(java.util.Locale.US, "%.1f", b.orbitPeriodDays / 365.25f)} 个地球年"
-    return "直径 $d km · 离太阳 $au AU · $year"
+    val au2 = if (b.orbitAu < 0.1f) String.format(java.util.Locale.US, "%.3f", b.orbitAu) else au
+    return "直径 $d km · 离${b.hostZh} $au2 AU · $year" + if (b.imagined) " · 表面为想象图" else ""
   }
 
   /** 提示牌：一段中文 + 一段英文，自动换行，深色圆角底。尺寸 1024 × 400。 */

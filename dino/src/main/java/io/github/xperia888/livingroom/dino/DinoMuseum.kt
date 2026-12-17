@@ -61,7 +61,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     private const val SHELF_HEIGHT_RATIO = 0.72f
     /** 小恐龙模型的长度（米）和间距 */
     private const val MINI_LEN = 0.12f
-    private const val MINI_GAP = 0.135f
+    private const val MINI_GAP = 0.17f
     /** 手碰到小恐龙/按钮的距离（米）。手的位置大约在手掌中心，所以留得宽一点。 */
     private const val TOUCH_R = 0.10f
     /** 手靠近到这个距离，小恐龙就放大一点，告诉孩子"要选它了" */
@@ -404,8 +404,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     if (i >= n) {
       // 恐龙宝宝：前排、稍低一点，居中
       val nb = minis.size - n
-      val x = (i - n - (nb - 1) / 2f) * 0.10f
-      return p + shelfRight() * x - shelfForward() * 0.085f + UP * -0.045f
+      // 第二排：在主排名牌下面，左右分开，互相不挡
+      val x = (i - n - (nb - 1) / 2f) * 0.26f
+      return p + shelfRight() * x - shelfForward() * 0.03f + UP * -0.12f
     }
     val x = (i - (n - 1) / 2f) * MINI_GAP
     // 两边的稍微往前一点，排成弧形
@@ -418,11 +419,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     return miniPos(i) + UP * (s.modelTop * miniLen(s) / s.modelLength * 0.5f)
   }
 
-  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.18f + UP * -0.13f - shelfForward() * 0.01f
+  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.22f + UP * -0.23f - shelfForward() * 0.01f
 
-  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.18f + UP * -0.13f - shelfForward() * 0.01f
+  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.22f + UP * -0.23f - shelfForward() * 0.01f
 
-  private fun rulerBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * -0.13f - shelfForward() * 0.01f
+  private fun rulerBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * -0.23f - shelfForward() * 0.01f
 
   private fun rulerButtonBitmap(): Bitmap = DinoVisuals.button(if (rulerOn) "比大小：开" else "比大小", if (rulerOn) "Compare: on" else "Compare", rulerOn)
 

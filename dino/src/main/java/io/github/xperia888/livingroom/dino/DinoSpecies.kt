@@ -67,6 +67,10 @@ data class DinoSpecies(
     val miniLength: Float = 0.16f,
     /** 名牌底色 */
     val color: Int,
+    /** 模型本身（缩放 = 1 时）走路动画对应的前进速度（米/秒），来自 dino-pals 的 manifest */
+    val strideSpeed: Float = 1f,
+    /** 恐龙宝宝：跟着孩子走，摸头会开心 */
+    val baby: Boolean = false,
 ) {
   /** 不带骨骼动画的静态模型（展台上的小恐龙用），在 assets/models/dinos/static/ 下 */
   val staticModel: String
@@ -121,6 +125,7 @@ object DinoCatalog {
           heavySteps = true,
           stepsPerMeter = 0.55f,
           color = 0xFF8A4B22.toInt(),
+          strideSpeed = 1.304f,
       )
 
   val TRICERATOPS =
@@ -166,6 +171,7 @@ object DinoCatalog {
           heavySteps = true,
           stepsPerMeter = 0.8f,
           color = 0xFF6A5A7A.toInt(),
+          strideSpeed = 1.193f,
       )
 
   val SAUROPOSEIDON =
@@ -211,6 +217,7 @@ object DinoCatalog {
           heavySteps = true,
           stepsPerMeter = 0.4f,
           color = 0xFF5C5A3A.toInt(),
+          strideSpeed = 1.055f,
       )
 
   val STEGOSAURUS =
@@ -256,6 +263,7 @@ object DinoCatalog {
           heavySteps = true,
           stepsPerMeter = 0.9f,
           color = 0xFF7A5A2E.toInt(),
+          strideSpeed = 0.901f,
       )
 
   val SAUROPELTA =
@@ -301,6 +309,7 @@ object DinoCatalog {
           heavySteps = true,
           stepsPerMeter = 1.1f,
           color = 0xFF4E6B4A.toInt(),
+          strideSpeed = 0.797f,
       )
 
   val VELOCIRAPTOR =
@@ -347,8 +356,66 @@ object DinoCatalog {
           stepsPerMeter = 2.5f,
           miniLength = 0.16f,
           color = 0xFF6B4A3A.toInt(),
+          strideSpeed = 1.178f,
       )
 
-  /** 展台上从左到右的顺序 */
-  val ALL = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR)
+  // ---- 恐龙宝宝（同一个模型缩小；真正的宝宝头和眼睛比例会更大一些）----
+  val TREX_BABY =
+      TREX.copy(
+          id = "trex_baby",
+          nameZh = "霸王龙宝宝",
+          nameEn = "Baby T. rex",
+          lengthM = 1.0f,
+          lengthText = "约 1 米（刚孵出来）",
+          weightText = "几公斤",
+          factsZh =
+              listOf(
+                  "刚孵出来的霸王龙宝宝大约 1 米长，像一只大火鸡。",
+                  "长到十几岁时长得飞快，一年能长几百公斤！",
+                  "摸摸它的头，它会开心地蹦起来。",
+              ),
+          factsEn =
+              listOf(
+                  "A newly hatched T. rex was about 1 m long – like a big turkey.",
+                  "As a teenager it grew super fast: hundreds of kilograms a year!",
+                  "Pat its head and it hops with joy.",
+              ),
+          walkSpeed = 0.45f,
+          roars = listOf(DinoCall("raptor_call1.wav", pitch = 1.5f, volume = 0.8f), DinoCall("grazer_call1.wav", pitch = 1.9f, volume = 0.7f)),
+          murmurs = listOf(DinoCall("breath.wav", pitch = 1.8f, volume = 0.4f)),
+          heavySteps = false,
+          baby = true,
+          color = 0xFFB0703A.toInt(),
+      )
+
+  val TRICERATOPS_BABY =
+      TRICERATOPS.copy(
+          id = "triceratops_baby",
+          nameZh = "三角龙宝宝",
+          nameEn = "Baby Triceratops",
+          lengthM = 1.0f,
+          lengthText = "约 1 米（小宝宝）",
+          weightText = "十几公斤",
+          factsZh =
+              listOf(
+                  "小三角龙额头上的角一开始是往后弯的，长大后才慢慢朝前。",
+                  "宝宝头盾边上有一圈小三角形的骨刺，长大后会变平。",
+                  "摸摸它的头，它会开心地蹦起来。",
+              ),
+          factsEn =
+              listOf(
+                  "A young Triceratops' brow horns curved backwards, then turned forward as it grew.",
+                  "Babies had little pointy bumps around the frill that flattened with age.",
+                  "Pat its head and it hops with joy.",
+              ),
+          walkSpeed = 0.45f,
+          roars = listOf(DinoCall("trike_snort1.wav", pitch = 1.8f, volume = 0.8f), DinoCall("grazer_call2.wav", pitch = 1.9f, volume = 0.7f)),
+          murmurs = listOf(DinoCall("breath.wav", pitch = 1.9f, volume = 0.4f)),
+          heavySteps = false,
+          baby = true,
+          color = 0xFF8A6AA0.toInt(),
+      )
+
+  /** 展台上从左到右的顺序（后两只宝宝在前排） */
+  val ALL = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR, TREX_BABY, TRICERATOPS_BABY)
 }

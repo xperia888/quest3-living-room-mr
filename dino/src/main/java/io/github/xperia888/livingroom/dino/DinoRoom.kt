@@ -78,10 +78,14 @@ class DinoRoom(private val activity: AppSystemActivity) {
   private val occluders = mutableListOf<Entity>()
 
   /** 读取房间。可以重复调用（重新扫描后）。 */
+  /** 第一面墙锚点的位置（用来发现房间被校正） */
+  private var wallAnchorRef: Vector3? = null
+
   fun load(r: MRUKRoom) {
     clear()
     room = r
     try {
+      wallAnchorRef = r.walls.firstOrNull()?.let { getAbsoluteTransform(it).t }
       floorY = r.floors.firstOrNull()?.let { getAbsoluteTransform(it).t.y } ?: 0f
       ceilingY = r.ceilings.firstOrNull()?.let { getAbsoluteTransform(it).t.y } ?: (floorY + 2.6f)
       if (ceilingY - floorY < 1.8f) ceilingY = floorY + 2.6f
@@ -98,6 +102,27 @@ class DinoRoom(private val activity: AppSystemActivity) {
     } catch (t: Throwable) {
       Log.e(TAG, "room load failed", t)
       hasRoom = false
+    }
+  }
+
+  /**
+   * 世界锁定 / 回正之后，房间锚点在世界里的位置会被校正。每秒检查一次：
+   * 地面高度或墙的位置变了（超过 1.5 厘米），就重新读一遍房间。返回 true = 重新读了。
+   */
+  fun refreshIfMoved(): Boolean {
+    val r = room ?: return false
+    return try {
+      val fy = r.floors.firstOrNull()?.let { getAbsoluteTransform(it).t.y } ?: floorY
+      val w0 = wallAnchorRef
+      val nowW0 = r.walls.firstOrNull()?.let { getAbsoluteTransform(it).t }
+      val moved = abs(fy - floorY) > 0.015f || (w0 != null && nowW0 != null && Vector3(w0.x - nowW0.x, 0f, w0.z - nowW0.z).length() > 0.015f)
+      if (moved) {
+        Log.i(TAG, "room moved (world locking / recenter): floor $floorY -> $fy, reloading")
+        load(r)
+      }
+      moved
+    } catch (t: Throwable) {
+      false
     }
   }
 

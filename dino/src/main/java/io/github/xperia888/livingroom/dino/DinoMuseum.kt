@@ -156,6 +156,16 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private lateinit var sizeBtn: TextQuad
   private lateinit var byeBtn: TextQuad
   private lateinit var rulerBtn: TextQuad
+  /** 恐龙宝宝被摸头时头上冒出的"开心"牌子 */
+  private lateinit var heart: TextQuad
+  private var heartTimer = 0f
+  /** 回正检测：上一帧的头位置/朝向 */
+  private var lastHeadPos: Vector3? = null
+  private var lastHeadYaw = 0f
+  private var roomCheckTimer = 1f
+  /** 孩子站定多久（秒），用来决定展台要不要回到孩子身边 */
+  private var userStillT = 0f
+  private var userStillAnchor: Vector3? = null
   /** 比大小的尺子：默认关，按展台上的"比大小"按钮打开/关闭 */
   private var rulerOn = false
   private var shelfPos: Vector3? = null
@@ -204,6 +214,12 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun uri(name: String) = "mesh://dino/$name/${uriCount++}"
 
+  /** 展台上主排的小恐龙数量（后面的是前排的恐龙宝宝） */
+  private val mainCount: Int get() = minis.count { !it.first.baby }
+
+  /** 展台小模型的长度：宝宝小一号 */
+  private fun miniLen(s: DinoSpecies): Float = if (s.baby) MINI_LEN * 0.6f else MINI_LEN
+
   fun create() {
     sounds.preload(DinoCatalog.ALL)
     for (s in DinoCatalog.ALL) {
@@ -213,7 +229,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
                   // 展台上的小恐龙用静态模型（不带骨骼动画），省性能
                   Mesh(Uri.parse("apk:///" + s.staticModel), MeshCollision.NoCollision),
                   Transform(Pose(Vector3(0f, -20f, 0f))),
-                  Scale(Vector3(MINI_LEN / s.modelLength)),
+                  Scale(Vector3(miniLen(s) / s.modelLength)),
               )
           )
       minis += s to e
@@ -222,6 +238,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     sizeBtn = TextQuad(uri("btn-size"), BTN_W, BTN_H, sizeButtonBitmap())
     byeBtn = TextQuad(uri("btn-bye"), BTN_W, BTN_H, DinoVisuals.button("再见", "Bye-bye", false))
     rulerBtn = TextQuad(uri("btn-ruler"), BTN_W, BTN_H, rulerButtonBitmap())
+    heart = TextQuad(uri("heart"), MARK_W, MARK_H, DinoVisuals.marker("♥ 好开心！ Happy!", Color.argb(235, 220, 70, 120)))
     youMark = TextQuad(uri("mark-you"), MARK_W, MARK_H, DinoVisuals.marker("你", Color.argb(230, 40, 110, 200)))
     handMark = TextQuad(uri("mark-hand"), MARK_W, MARK_H, DinoVisuals.marker("你的手", Color.argb(230, 40, 150, 90)))
     hipMark = TextQuad(uri("mark-hip"), MARK_W * 2f, MARK_H, DinoVisuals.marker("臀高", Color.argb(230, 190, 100, 30), wide = true))
@@ -267,6 +284,19 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val head = activity.scene.getViewerPose()
     if (head.t.y < 0.3f && elapsed < 3f) return
     val user = Vector3(head.t.x, room.floorY, head.t.z)
+    detectRecenter(head)
+    roomCheckTimer -= dt
+    if (roomCheckTimer <= 0f) {
+      roomCheckTimer = 1f
+      room.refreshIfMoved()
+    }
+    val sa = userStillAnchor
+    if (sa == null || (user - sa).length() > 0.3f) {
+      userStillAnchor = user
+      userStillT = 0f
+    } else {
+      userStillT += dt
+    }
 
     if (reminder.tick(dt)) applyReminderState()
     val frozen = reminder.state != BreakReminder.State.PLAYING
@@ -284,6 +314,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     for (d in leaving) d.tick(dt, head.t, false)
     leaving.removeAll { it.state == Dinosaur.State.GONE }
 
+    updateHeart(head, dt)
     updateCard(head, dt)
     updateRuler(head, dt, hands)
     updateMessage(head, dt)
@@ -331,7 +362,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val awayFromShelf = current != null && (cur - headFlat).length() > 1.0f
       val toShelf = room.flat(cur - head.t)
       shelfOutOfView = if (awayFromShelf && toShelf.dot(fwd) < 0.26f) shelfOutOfView + dt else 0f
-      val anchored = awayFromShelf && shelfOutOfView < 10f
+      // 孩子走开后站定 2.5 秒（比如看完恐龙），展台就回到孩子身边
+      val anchored = awayFromShelf && shelfOutOfView < 5f && userStillT < 2.5f
       shelfDrift = if (far && !handNear && !anchored) shelfDrift + dt else 0f
       // 当前位置在家具里面（例如房间刚读完）：马上抬上去
       liftAboveFurniture(cur, head)?.let { shelfPos = cur.lerp(it, 1f - exp(-6f * dt)) }
@@ -351,7 +383,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
    */
   private fun liftAboveFurniture(p: Vector3, head: Pose): Vector3? {
     var y = p.y
-    val half = (minis.size / 2f) * MINI_GAP + 0.05f
+    val half = (mainCount / 2f) * MINI_GAP + 0.05f
     for (b in room.furniture) {
       if (!b.contains(p.x, p.z, half)) continue
       if (b.top + 0.02f <= y - 0.03f) continue
@@ -368,7 +400,14 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   /** 展台上第 i 只小恐龙的位置（脚底） */
   private fun miniPos(i: Int): Vector3 {
     val p = shelfPos ?: Vector3(0f, -20f, 0f)
-    val x = (i - (minis.size - 1) / 2f) * MINI_GAP
+    val n = mainCount
+    if (i >= n) {
+      // 恐龙宝宝：前排、稍低一点，居中
+      val nb = minis.size - n
+      val x = (i - n - (nb - 1) / 2f) * 0.10f
+      return p + shelfRight() * x - shelfForward() * 0.085f + UP * -0.045f
+    }
+    val x = (i - (n - 1) / 2f) * MINI_GAP
     // 两边的稍微往前一点，排成弧形
     val z = -abs(x) * 0.25f
     return p + shelfRight() * x + shelfForward() * z
@@ -376,14 +415,14 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun miniCenter(i: Int): Vector3 {
     val s = minis[i].first
-    return miniPos(i) + UP * (s.modelTop * MINI_LEN / s.modelLength * 0.5f)
+    return miniPos(i) + UP * (s.modelTop * miniLen(s) / s.modelLength * 0.5f)
   }
 
-  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.18f + UP * -0.10f - shelfForward() * 0.01f
+  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.18f + UP * -0.13f - shelfForward() * 0.01f
 
-  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.18f + UP * -0.10f - shelfForward() * 0.01f
+  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.18f + UP * -0.13f - shelfForward() * 0.01f
 
-  private fun rulerBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * -0.10f - shelfForward() * 0.01f
+  private fun rulerBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * -0.13f - shelfForward() * 0.01f
 
   private fun rulerButtonBitmap(): Bitmap = DinoVisuals.button(if (rulerOn) "比大小：开" else "比大小", if (rulerOn) "Compare: on" else "Compare", rulerOn)
 
@@ -400,7 +439,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val side = Vector3(-toUser.z, 0f, toUser.x)
       val look = (side * 0.8f + toUser * 0.6f).normalize()
       val sel = s == selected
-      val sc = MINI_LEN / s.modelLength * (if (sel) 1.15f else 1f) * (if (i == hoverMini) 1.3f else 1f)
+      val sc = miniLen(s) / s.modelLength * (if (sel) 1.15f else 1f) * (if (i == hoverMini) 1.3f else 1f)
       e.setComponent(Transform(Pose(p, Quaternion.lookRotationAroundY(look))))
       e.setComponent(Scale(Vector3(sc)))
       val t = tags[i]
@@ -522,6 +561,17 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     }
     // 摸恐龙
     val d = current ?: return
+    if (d.species.baby) {
+      val hp = d.headPos()
+      val r = max(0.15f, d.top * 0.35f)
+      val onHead = hands.any { (it - hp).length() < r }
+      val wasHead = handInside["pet"] ?: true
+      handInside["pet"] = onHead
+      if (onHead && !wasHead && d.onPetted(head.t)) {
+        heartTimer = 1.8f
+        return
+      }
+    }
     val near = hands.any { d.distanceToBody(it) < DINO_TOUCH }
     val was = handInside["dino"] ?: true
     handInside["dino"] = near
@@ -529,6 +579,45 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       d.onTouched(head.t)
       showCard(d.species)
     }
+  }
+
+  // ------------------------------------------------------------------ 回正 / 开心牌子
+
+  /**
+   * 按住 Meta 键回正后，头的位置/朝向会突然跳一下（世界锁定校正时也会）。
+   * 发现跳变就把展台立刻放回孩子面前。
+   */
+  private fun detectRecenter(head: Pose) {
+    val f = head.forward()
+    val yaw = atan2(f.x, f.z)
+    val lp = lastHeadPos
+    if (lp != null) {
+      var dy = yaw - lastHeadYaw
+      while (dy > Math.PI) dy -= (2 * Math.PI).toFloat()
+      while (dy < -Math.PI) dy += (2 * Math.PI).toFloat()
+      val jump = Vector3(head.t.x - lp.x, 0f, head.t.z - lp.z).length()
+      if (jump > 0.3f || abs(dy) > Math.toRadians(35.0)) {
+        Log.i(TAG, "recenter detected: jump=$jump yaw=${Math.toDegrees(dy.toDouble())}")
+        shelfPos = null
+        shelfDrift = 0f
+        shelfOutOfView = 0f
+        room.refreshIfMoved()
+      }
+    }
+    lastHeadPos = head.t
+    lastHeadYaw = yaw
+  }
+
+  private fun updateHeart(head: Pose, dt: Float) {
+    val d = current
+    if (heartTimer <= 0f || d == null) {
+      heart.show(false)
+      return
+    }
+    heartTimer -= dt
+    val p = d.headPos() + UP * (0.12f + (1.8f - heartTimer) * 0.08f)
+    heart.show(true)
+    heart.place(p, textFacing(p, head))
   }
 
   // ------------------------------------------------------------------ 召唤 / 离开

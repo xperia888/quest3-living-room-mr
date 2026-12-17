@@ -46,6 +46,10 @@ class Dinosaur(
     IDLE,
     /** 小恐龙：孩子走得太近，赶紧跑开几步 */
     FLEE,
+    /** 大恐龙：出场后朝孩子冲过来 */
+    CHARGE,
+    /** 恐龙宝宝：被摸头，开心地蹦两下 */
+    HAPPY,
     WANDER,
     REACT,
     LEAVE,
@@ -81,6 +85,12 @@ class Dinosaur(
   private var userAnchor: Vector3? = null
   private var userStill = 0f
   private var fleeCooldown = 0f
+  /** 大恐龙出场后要冲向孩子；冲到哪里停下 */
+  private var chargeSpot: Vector3? = null
+  /** 加快播放的动画进度（秒） */
+  private var fastAnimT = 0f
+  private var happyT = 0f
+  private var followCheck = 0f
   private var stepTimer = 0f
   private var faceTarget: Vector3? = null
   private var curAnim = -1
@@ -102,7 +112,7 @@ class Dinosaur(
 
   init {
     val (w, r) =
-        when (species.id) {
+        when (species.id.removeSuffix("_baby")) {
           "trex" -> 2.97f to 2.23f
           "triceratops" -> 2.30f to 2.23f
           "sauroposeidon" -> 3.23f to 2.23f
@@ -148,8 +158,16 @@ class Dinosaur(
     // 先走到"露面点"（比如绕出沙发侧面），再走到站的位置；
     // 如果站的位置比露面点离孩子还远（大恐龙只把头伸进墙里），就直接走到站的位置
     val reveal = Vector3(entrance.reveal.x, room.floorY, entrance.reveal.z)
-    if ((reveal - u).length() > (homeSpot - u).length() + 0.3f) path.add(reveal)
-    path.add(homeSpot)
+    val big = length >= 6f && !species.baby && inward != null
+    if (big) {
+      // 大恐龙：先走到稍远的地方（鼻子离孩子约 3 米），再猛地冲过来，鼻子停在离孩子 1.3 米处吼叫
+      val noseStart = max(2.6f, min(4f, entrance.wallDepth - 0.3f))
+      path.add(u - inward!! * (noseStart + front))
+      chargeSpot = u - inward * (1.3f + front)
+    } else {
+      if ((reveal - u).length() > (homeSpot - u).length() + 0.3f) path.add(reveal)
+      path.add(homeSpot)
+    }
     faceTarget = u
     play(species.animWalk)
   }
@@ -168,7 +186,34 @@ class Dinosaur(
   private fun play(track: Int, type: PlaybackType = PlaybackType.LOOP) {
     if (useStatic || track == curAnim) return
     curAnim = track
+    fastAnimT = 0f
     entity.setComponent(Animated(System.currentTimeMillis(), 0f, PlaybackState.PLAYING, type, track))
+  }
+
+  /** 以 rate 倍速播放（冲锋、逃跑时腿要倒腾得快，脚才不会在地上滑） */
+  private fun playFast(track: Int, rate: Float, dt: Float) {
+    if (useStatic) return
+    if (track != curAnim) {
+      curAnim = track
+      fastAnimT = 0f
+    }
+    fastAnimT += dt * rate
+    val start = System.currentTimeMillis() - (fastAnimT * 1000f).toLong()
+    entity.setComponent(Animated(start, 0f, PlaybackState.PLAYING, PlaybackType.LOOP, track))
+  }
+
+  /** 恐龙宝宝被摸头 */
+  fun onPetted(user: Vector3): Boolean {
+    if (!species.baby || reactCooldown > 0f || state == State.LEAVE || state == State.GONE || state == State.ENTER) return false
+    reactCooldown = 2.5f
+    faceTarget = Vector3(user.x, room.floorY, user.z)
+    state = State.HAPPY
+    stateTimer = 1.6f
+    happyT = 0f
+    path.clear()
+    play(species.animRoar)
+    species.roars.randomOrNull()?.let { sounds.play(it, headPos(), 0.9f, "mouth-" + species.id) }
+    return true
   }
 
   // ------------------------------------------------------------------ 外部调用
@@ -223,6 +268,8 @@ class Dinosaur(
     if (state == State.GONE) return
     reactCooldown = max(0f, reactCooldown - dt)
     fleeCooldown = max(0f, fleeCooldown - dt)
+    // 地面高度可能在房间对齐后变化：每帧都贴着地面
+    pos = Vector3(pos.x, room.floorY, pos.z)
     val uf = Vector3(user.x, room.floorY, user.z)
     val anchor = userAnchor
     if (anchor == null || (uf - anchor).length() > 0.3f) {
@@ -239,7 +286,18 @@ class Dinosaur(
 
     when (state) {
       State.ENTER -> {
-        if (walkPath(dt, species.walkSpeed * ratio.coerceAtLeast(0.35f))) {
+        if (walkPath(dt, species.walkSpeed * ratio.coerceAtLeast(0.35f)) && chargeSpot != null) {
+          // 冲！朝孩子现在的位置冲过来
+          val dir = room.flat(pos - uf)
+          val target = uf + dir * (1.3f + front)
+          chargeSpot = target
+          path.clear()
+          path.add(target)
+          state = State.CHARGE
+          stateTimer = 6f
+          faceTarget = uf
+          roar()
+        } else if (state == State.ENTER && path.isEmpty()) {
           state = State.ARRIVE_ROAR
           stateTimer = max(2.2f, roarClip * 2f)
           faceTarget = Vector3(user.x, room.floorY, user.z)
@@ -257,6 +315,10 @@ class Dinosaur(
         }
       }
       State.IDLE -> {
+        if (species.baby && followUser(uf, dt)) {
+          entity.setComponent(Transform(Pose(pos, rotation())))
+          return
+        }
         if (maybeFlee(uf)) {
           entity.setComponent(Transform(Pose(pos, rotation())))
           return
@@ -272,7 +334,32 @@ class Dinosaur(
         // 孩子在走动（绕着看）或者站得离恐龙很近时，恐龙站着不动，方便从各个角度看；
         // 孩子站定 8 秒以上、离恐龙有一段距离，它才会走两步
         if (idleTimer <= 0f) {
-          if (userStill > 8f && distanceToBody(uf) > 1.5f) startWander(user) else idleTimer = 2f
+          if (!species.baby && userStill > 8f && distanceToBody(uf) > 1.5f) startWander(user) else idleTimer = 2f
+        }
+      }
+      State.CHARGE -> {
+        if (walkPath(dt, species.walkSpeed * 2.2f * ratio.coerceAtLeast(0.35f)) || stateTimer < 0f) {
+          chargeSpot = null
+          homeSpot = pos
+          state = State.ARRIVE_ROAR
+          stateTimer = max(2.4f, roarClip * 2f)
+          faceTarget = uf
+          play(species.animRoar)
+          species.roars.randomOrNull()?.let { sounds.play(it.copy(volume = min(1f, it.volume * 1.3f)), headPos(), 1f, "mouth-" + species.id) }
+        }
+      }
+      State.HAPPY -> {
+        // 开心地原地蹦两下
+        happyT += dt
+        turnTowards(faceTarget, dt)
+        val hop = abs(sin(happyT * 2f * PI.toFloat() * 1.5f)) * 0.05f * (top / 0.6f).coerceIn(0.5f, 1.5f)
+        if (stateTimer <= 0f) {
+          state = State.IDLE
+          idleTimer = 3f
+          play(species.animIdle)
+        } else {
+          entity.setComponent(Transform(Pose(pos + UP * hop, rotation())))
+          return
         }
       }
       State.FLEE -> {
@@ -315,9 +402,30 @@ class Dinosaur(
     entity.setComponent(Transform(Pose(pos, rotation())))
   }
 
+  /** 恐龙宝宝：孩子走远了（超过 1.8 米）就跟过去，停在孩子身边约 0.9 米处 */
+  private fun followUser(user: Vector3, dt: Float): Boolean {
+    followCheck -= dt
+    if (followCheck > 0f) return false
+    followCheck = 0.5f
+    val d = (pos - user).length()
+    if (d < 1.8f) return false
+    val dir = room.flat(pos - user)
+    val side = Vector3(-dir.z, 0f, dir.x)
+    for (k in listOf(0f, 0.6f, -0.6f, 1.2f, -1.2f)) {
+      val p = user + (dir + side * k).normalize() * (0.9f + front)
+      if (!room.isFree(p.x, p.z, halfWidth * 0.8f)) continue
+      path.clear()
+      path.add(p)
+      state = State.WANDER
+      play(species.animWalk)
+      return true
+    }
+    return false
+  }
+
   /** 小恐龙（体长 3 米以下）：孩子离它不到 1 米就转身跑开 1.5～2 米，再回头看 */
   private fun maybeFlee(user: Vector3): Boolean {
-    if (length >= 3f || fleeCooldown > 0f) return false
+    if (length >= 3f || species.baby || fleeCooldown > 0f) return false
     if (distanceToBody(user) > 1.0f) return false
     val away = room.flat(pos - user)
     val side = Vector3(-away.z, 0f, away.x)
@@ -395,9 +503,12 @@ class Dinosaur(
     val align = cos(diff).coerceAtLeast(0f)
     val v = speed * (0.15f + 0.85f * align * align)
     pos = pos + forward() * min(dist, v * dt)
+    // 走路动画按实际速度加快/放慢，脚步和移动对上（不在地上"滑"）
+    val natural = species.strideSpeed * scale
+    playFast(species.animWalk, (v / natural).coerceIn(0.5f, 3.5f), dt)
     // 脚步声：每半个走路周期一步（跑步时更快）
     if (species.heavySteps) {
-      stepTimer -= dt * (if (state == State.LEAVE) 2f else 1f)
+      stepTimer -= dt * (if (state == State.LEAVE) 2f else if (state == State.CHARGE) 2.2f else 1f)
       if (stepTimer <= 0f) {
         stepTimer = walkCycle / 2f
         val weight = (0.35f + 0.65f * min(1f, length / 12f)) * ratio.coerceIn(0.3f, 1f)

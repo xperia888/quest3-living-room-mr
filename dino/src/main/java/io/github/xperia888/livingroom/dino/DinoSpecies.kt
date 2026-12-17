@@ -71,6 +71,15 @@ data class DinoSpecies(
     val strideSpeed: Float = 1f,
     /** 恐龙宝宝：跟着孩子走，摸头会开心 */
     val baby: Boolean = false,
+    /** 吃肉的大型掠食者：生态模式里植食恐龙会躲着它 */
+    val carnivore: Boolean = false,
+    /** 会飞（翼龙）：在天上盘旋，animWalk = 飞行动画 */
+    val flyer: Boolean = false,
+    /** 吃东西的动画编号（生态模式里植食恐龙低头吃植物）；-1 = 没有 */
+    val animEat: Int = 2,
+    /** 动画时长（秒）：走路一个循环、吼叫一次（从模型文件读出来的） */
+    val walkClip: Float = 2.2f,
+    val roarClip: Float = 2.23f,
 ) {
   /** 不带骨骼动画的静态模型（展台上的小恐龙用），在 assets/models/dinos/static/ 下 */
   val staticModel: String
@@ -126,6 +135,8 @@ object DinoCatalog {
           stepsPerMeter = 0.55f,
           color = 0xFF8A4B22.toInt(),
           strideSpeed = 0.76f,
+          carnivore = true,
+          walkClip = 2.97f,
       )
 
   val TRICERATOPS =
@@ -172,6 +183,7 @@ object DinoCatalog {
           stepsPerMeter = 0.8f,
           color = 0xFF6A5A7A.toInt(),
           strideSpeed = 1.193f,
+          walkClip = 2.30f,
       )
 
   val SAUROPOSEIDON =
@@ -218,6 +230,7 @@ object DinoCatalog {
           stepsPerMeter = 0.4f,
           color = 0xFF5C5A3A.toInt(),
           strideSpeed = 1.055f,
+          walkClip = 3.23f,
       )
 
   val STEGOSAURUS =
@@ -264,6 +277,7 @@ object DinoCatalog {
           stepsPerMeter = 0.9f,
           color = 0xFF7A5A2E.toInt(),
           strideSpeed = 0.901f,
+          walkClip = 2.33f,
       )
 
   val SAUROPELTA =
@@ -310,6 +324,7 @@ object DinoCatalog {
           stepsPerMeter = 1.1f,
           color = 0xFF4E6B4A.toInt(),
           strideSpeed = 0.797f,
+          walkClip = 2.03f,
       )
 
   val VELOCIRAPTOR =
@@ -357,6 +372,252 @@ object DinoCatalog {
           miniLength = 0.16f,
           color = 0xFF6B4A3A.toInt(),
           strideSpeed = 1.178f,
+          carnivore = true,
+          walkClip = 1.23f,
+      )
+
+
+  // ---- 第二批史前生物（同样来自 dino-pals，CC BY 4.0，见 CREDITS.md）----
+  val IGUANODON =
+      DinoSpecies(
+          id = "iguanodon",
+          nameZh = "禽龙",
+          nameEn = "Iguanodon",
+          scientific = "Iguanodon bernissartensis",
+          model = "models/dinos/iguanodon.glb",
+          animIdle = 0,
+          animWalk = 3,
+          animRun = 3,
+          animRoar = 1,
+          modelLength = 9.00f,
+          modelTop = 3.20f,
+          modelHip = 1.76f,
+          modelWidth = 1.57f,
+          modelFront = 3.11f,
+          modelBack = 5.89f,
+          lengthM = 10f,
+          lengthText = "约 10 米",
+          weightText = "约 3～4 吨",
+          eraZh = "白垩纪早期，约 1 亿 2600 万～1 亿 2200 万年前",
+          eraEn = "Early Cretaceous, about 126–122 million years ago",
+          placeZh = "欧洲（比利时、英国等）",
+          dietZh = "吃植物",
+          dietEn = "Plant-eater",
+          factsZh =
+              listOf(
+                  "大拇指上长着一根尖尖的骨钉，像一把小匕首。",
+                  "它是人类第二种起了名字的恐龙（1825 年），名字的意思是\"鬣蜥的牙齿\"。",
+                  "它既能用两条腿走路，也能四条腿着地慢慢走。",
+              ),
+          factsEn =
+              listOf(
+                  "It had a sharp spike on each thumb, like a little dagger.",
+                  "The second dinosaur ever named (1825) – its name means \"iguana tooth\".",
+                  "It could walk on two legs or on all four.",
+              ),
+          walkSpeed = 1.0f,
+          roars = listOf(DinoCall("grazer_call1.wav", pitch = 0.85f), DinoCall("trike_bellow1.wav", pitch = 1.0f)),
+          murmurs = listOf(DinoCall("trike_snort1.wav", pitch = 0.95f, volume = 0.6f), DinoCall("breath.wav", pitch = 0.8f, volume = 0.6f)),
+          heavySteps = true,
+          stepsPerMeter = 0.8f,
+          color = 0xFF4E7A3A.toInt(),
+          strideSpeed = 0.999f,
+          walkClip = 2.67f,
+      )
+
+  val SPINOSAURUS =
+      DinoSpecies(
+          id = "spinosaurus",
+          nameZh = "棘龙",
+          nameEn = "Spinosaurus",
+          scientific = "Spinosaurus aegyptiacus",
+          model = "models/dinos/spinosaurus.glb",
+          animIdle = 0,
+          animWalk = 3,
+          animRun = 3,
+          animRoar = 1,
+          modelLength = 14.00f,
+          modelTop = 6.75f,
+          modelHip = 2.82f,
+          modelWidth = 2.60f,
+          modelFront = 10.28f,
+          modelBack = 3.72f,
+          lengthM = 14f,
+          lengthText = "约 14 米",
+          weightText = "约 7 吨",
+          eraZh = "白垩纪晚期，约 9900 万～9300 万年前",
+          eraEn = "Late Cretaceous, about 99–93 million years ago",
+          placeZh = "北非（埃及、摩洛哥）",
+          dietZh = "主要吃鱼",
+          dietEn = "Mostly fish",
+          factsZh =
+              listOf(
+                  "背上有一面大\"帆\"，撑着帆的骨头最长约 1.6 米。",
+                  "嘴巴又长又窄，像鳄鱼的嘴，最适合抓滑溜溜的鱼。",
+                  "它是已知第一种很会在水里生活的恐龙，尾巴像一支大船桨。",
+              ),
+          factsEn =
+              listOf(
+                  "A big \"sail\" on its back, held up by bones up to about 1.6 m long.",
+                  "A long, narrow, crocodile-like snout – perfect for slippery fish.",
+                  "The first dinosaur known to be at home in water; its tail worked like a paddle.",
+              ),
+          walkSpeed = 1.2f,
+          roars = listOf(DinoCall("rex_roar2.wav", pitch = 0.95f), DinoCall("rex_growl1.wav", pitch = 0.9f)),
+          murmurs = listOf(DinoCall("rex_huff1.wav", pitch = 1.05f, volume = 0.6f)),
+          heavySteps = true,
+          stepsPerMeter = 0.5f,
+          color = 0xFF5A6A3A.toInt(),
+          strideSpeed = 1.316f,
+          carnivore = true,
+          walkClip = 3.23f,
+      )
+
+  val CARNOTAURUS =
+      DinoSpecies(
+          id = "carnotaurus",
+          nameZh = "食肉牛龙",
+          nameEn = "Carnotaurus",
+          scientific = "Carnotaurus sastrei",
+          model = "models/dinos/carnotaurus.glb",
+          animIdle = 0,
+          animWalk = 3,
+          animRun = 3,
+          animRoar = 1,
+          modelLength = 8.00f,
+          modelTop = 3.41f,
+          modelHip = 2.01f,
+          modelWidth = 1.98f,
+          modelFront = 3.45f,
+          modelBack = 4.55f,
+          lengthM = 8f,
+          lengthText = "约 8 米",
+          weightText = "约 1.5 吨",
+          eraZh = "白垩纪晚期，约 7200 万～6900 万年前",
+          eraEn = "Late Cretaceous, about 72–69 million years ago",
+          placeZh = "南美洲（阿根廷）",
+          dietZh = "吃肉",
+          dietEn = "Meat-eater",
+          factsZh =
+              listOf(
+                  "眼睛上面有两只短角，名字的意思就是\"吃肉的公牛\"。",
+                  "它的小手臂比霸王龙的还要短，几乎没有前臂。",
+                  "科学家找到过它的皮肤化石，知道它身上长着一排排小鳞片。",
+              ),
+          factsEn =
+              listOf(
+                  "Two short horns above its eyes – its name means \"meat-eating bull\".",
+                  "Its arms were even shorter than T. rex's, with almost no forearm.",
+                  "Fossil skin shows it was covered in rows of small scales.",
+              ),
+          walkSpeed = 1.3f,
+          roars = listOf(DinoCall("rex_roar1.wav", pitch = 1.15f), DinoCall("rex_growl1.wav", pitch = 1.2f)),
+          murmurs = listOf(DinoCall("rex_huff1.wav", pitch = 1.2f, volume = 0.6f)),
+          heavySteps = true,
+          stepsPerMeter = 0.7f,
+          color = 0xFF8A3A2E.toInt(),
+          strideSpeed = 1.401f,
+          carnivore = true,
+          walkClip = 2.13f,
+      )
+
+  val PACHYCEPHALOSAURUS =
+      DinoSpecies(
+          id = "pachycephalosaurus",
+          nameZh = "肿头龙",
+          nameEn = "Pachycephalosaurus",
+          scientific = "Pachycephalosaurus wyomingensis",
+          model = "models/dinos/pachycephalosaurus.glb",
+          animIdle = 0,
+          animWalk = 3,
+          animRun = 3,
+          animRoar = 1,
+          modelLength = 4.51f,
+          modelTop = 2.20f,
+          modelHip = 1.10f,
+          modelWidth = 1.07f,
+          modelFront = 1.60f,
+          modelBack = 2.91f,
+          lengthM = 4.5f,
+          lengthText = "约 4.5 米",
+          weightText = "约 400 公斤",
+          eraZh = "白垩纪晚期，约 7000 万～6600 万年前",
+          eraEn = "Late Cretaceous, about 70–66 million years ago",
+          placeZh = "北美洲",
+          dietZh = "主要吃植物",
+          dietEn = "Mostly plants",
+          factsZh =
+              listOf(
+                  "头顶是一个圆圆的骨头\"头盔\"，最厚的地方约 25 厘米！",
+                  "头盔周围还长着一圈小骨疙瘩和小尖刺。",
+                  "它们会不会用头互相顶？科学家到现在还在争论。",
+              ),
+          factsEn =
+              listOf(
+                  "A round bony dome on its head – up to about 25 cm thick!",
+                  "Little bony knobs and spikes ringed the dome.",
+                  "Did they butt heads? Scientists are still debating!",
+              ),
+          walkSpeed = 1.1f,
+          roars = listOf(DinoCall("trike_snort1.wav", pitch = 1.3f), DinoCall("grazer_call2.wav", pitch = 1.3f)),
+          murmurs = listOf(DinoCall("breath.wav", pitch = 1.2f, volume = 0.5f)),
+          heavySteps = false,
+          stepsPerMeter = 1.3f,
+          color = 0xFF9A7A52.toInt(),
+          strideSpeed = 1.205f,
+          walkClip = 2.00f,
+      )
+
+  /** 翼龙：不是恐龙，是和恐龙同时代、会飞的爬行动物 */
+  val ORNITHOCHEIRUS =
+      DinoSpecies(
+          id = "ornithocheirus",
+          nameZh = "鸟掌翼龙",
+          nameEn = "Ornithocheirus",
+          scientific = "Ornithocheirus simus",
+          model = "models/dinos/ornithocheirus.glb",
+          animIdle = 0,
+          animWalk = 1,
+          animRun = 1,
+          animRoar = 2,
+          modelLength = 2.72f,
+          modelTop = 0.65f,
+          modelHip = 0.40f,
+          modelWidth = 5.00f,
+          modelFront = 1.36f,
+          modelBack = 1.36f,
+          // 模型翼展 5 米，缩到真实的约 4.5 米
+          lengthM = 2.45f,
+          lengthText = "翼展约 4.5 米",
+          weightText = "约 20 公斤（骨头是空心的）",
+          eraZh = "白垩纪早期，约 1 亿 1000 万～1 亿年前",
+          eraEn = "Early Cretaceous, about 110–100 million years ago",
+          placeZh = "欧洲（英国）",
+          dietZh = "吃鱼",
+          dietEn = "Fish-eater",
+          factsZh =
+              listOf(
+                  "翼龙不是恐龙！它是和恐龙同一时代、会飞的爬行动物。",
+                  "翅膀是一层皮膜，撑在一根特别长的第四根手指上。",
+                  "它在海面上低低地滑翔，用长长的嘴巴叼鱼吃。",
+              ),
+          factsEn =
+              listOf(
+                  "Pterosaurs are not dinosaurs! They were flying reptiles of the same age.",
+                  "Its wing was skin stretched along one super-long fourth finger.",
+                  "It glided low over the sea and snatched fish with its long beak.",
+              ),
+          walkSpeed = 6f,
+          roars = listOf(DinoCall("raptor_call1.wav", pitch = 1.35f, volume = 0.8f)),
+          murmurs = listOf(DinoCall("raptor_call1.wav", pitch = 1.6f, volume = 0.5f)),
+          heavySteps = false,
+          stepsPerMeter = 0f,
+          color = 0xFF6A3A3A.toInt(),
+          strideSpeed = 6f,
+          flyer = true,
+          animEat = -1,
+          walkClip = 1.03f,
+          roarClip = 2.03f,
       )
 
   // ---- 恐龙宝宝（同一个模型缩小；真正的宝宝头和眼睛比例会更大一些）----
@@ -416,6 +677,9 @@ object DinoCatalog {
           color = 0xFF8A6AA0.toInt(),
       )
 
-  /** 展台上从左到右的顺序（后两只宝宝在前排） */
-  val ALL = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR, TREX_BABY, TRICERATOPS_BABY)
+  /** 展台第一排（白垩纪/侏罗纪的明星恐龙） */
+  val ROW1 = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR)
+  /** 展台第二排：新加的史前生物 + 两只宝宝 */
+  val ROW2 = listOf(SPINOSAURUS, IGUANODON, CARNOTAURUS, PACHYCEPHALOSAURUS, ORNITHOCHEIRUS, TREX_BABY, TRICERATOPS_BABY)
+  val ALL = ROW1 + ROW2
 }

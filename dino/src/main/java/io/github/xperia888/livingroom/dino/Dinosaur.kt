@@ -39,7 +39,16 @@ class Dinosaur(
     entrance: Entrance,
     /** 孩子的位置（出场时），用来决定站在哪里 */
     user: Vector3,
+    /** 远古世界（生态模式）的活动范围；null = 客厅模式 */
+    private val area: WildArea? = null,
+    /** 生态模式里的其他生物（用来互相避让、躲避掠食者） */
+    private val others: () -> List<Dinosaur> = { emptyList() },
+    /** true = 直接出现在出生点自由活动（生态模式开场的那一群）；false = 先走到孩子面前吼一声，之后再自由活动 */
+    spawnWild: Boolean = false,
 ) {
+  /** 远古世界里的活动范围：以 center 为圆心的圆环，另有一个湖（不进湖里） */
+  class WildArea(val center: Vector3, val rMin: Float, val rMax: Float, val lake: Vector3?, val lakeR: Float)
+
   enum class State {
     ENTER,
     ARRIVE_ROAR,
@@ -110,18 +119,25 @@ class Dinosaur(
   private val walkCycle: Float
   private val roarClip: Float
 
+  /** 生态模式：自由活动（走动、吃东西、躲掠食者、互相让路） */
+  var wild = false
+    private set
+  // ---- 翼龙飞行 ----
+  private var flyAngle = Random.nextFloat() * 2f * PI.toFloat()
+  private var flyRadius = 0f
+  private var flyRadiusTarget = 0f
+  private var flyHeight = 0f
+  private var flyHeightTarget = 0f
+  private val flyDir = if (Random.nextBoolean()) 1f else -1f
+  private var flyT = 0f
+  private var flyRot = Quaternion()
+  private var swoopTimer = 15f + Random.nextFloat() * 20f
+  private var callTimer = 8f + Random.nextFloat() * 10f
+  private var eatTimer = 0f
+
   init {
-    val (w, r) =
-        when (species.id.removeSuffix("_baby")) {
-          "trex" -> 2.97f to 2.23f
-          "triceratops" -> 2.30f to 2.23f
-          "sauroposeidon" -> 3.23f to 2.23f
-          "stegosaurus" -> 2.33f to 2.23f
-          "sauropelta" -> 2.03f to 2.23f
-          else -> 1.23f to 2.23f
-        }
-    walkCycle = w
-    roarClip = r
+    walkCycle = species.walkClip
+    roarClip = species.roarClip
 
     pos = Vector3(entrance.start.x, room.floorY, entrance.start.z)
     val dir = entrance.reveal - entrance.start
@@ -170,6 +186,23 @@ class Dinosaur(
     }
     faceTarget = u
     play(species.animWalk)
+    if (species.flyer) {
+      path.clear()
+      chargeSpot = null
+      state = State.WANDER
+      flyRadius = if (area != null) 10f + Random.nextFloat() * 12f else 1.7f
+      flyRadiusTarget = flyRadius
+      flyHeight = if (area != null) 6f + Random.nextFloat() * 8f else 0f
+      flyHeightTarget = flyHeight
+    } else if (spawnWild && area != null) {
+      path.clear()
+      chargeSpot = null
+      wild = true
+      state = State.IDLE
+      idleTimer = 1f + Random.nextFloat() * 6f
+      murmurTimer = 4f + Random.nextFloat() * 15f
+      play(species.animIdle)
+    }
   }
 
   /** 模型的 +Z（头的方向）对准 forward() */
@@ -181,7 +214,7 @@ class Dinosaur(
   private fun forward(): Vector3 = Vector3(sin(yaw), 0f, cos(yaw))
 
   /** 嘴巴附近的位置（用来放叫声） */
-  fun headPos(): Vector3 = pos + forward() * (front * 0.85f) + UP * (top * 0.85f)
+  fun headPos(): Vector3 = if (species.flyer) pos + forward() * (front * 0.8f) else pos + forward() * (front * 0.85f) + UP * (top * 0.85f)
 
   private fun play(track: Int, type: PlaybackType = PlaybackType.LOOP) {
     if (useStatic || track == curAnim) return
@@ -222,6 +255,10 @@ class Dinosaur(
   fun onTouched(user: Vector3) {
     if (reactCooldown > 0f || state == State.LEAVE || state == State.GONE || state == State.ENTER) return
     reactCooldown = 7f
+    if (species.flyer) {
+      roar()
+      return
+    }
     faceTarget = Vector3(user.x, room.floorY, user.z)
     state = State.REACT
     stateTimer = max(1.8f, roarClip * 2f)
@@ -235,6 +272,7 @@ class Dinosaur(
     state = State.LEAVE
     stateTimer = 0f
     path.clear()
+    if (species.flyer) return
     path.add(Vector3(exitPoint.x, room.floorY, exitPoint.z))
     faceTarget = null
     play(species.animRun)
@@ -247,6 +285,7 @@ class Dinosaur(
 
   /** 手到恐龙身体表面的大概距离（米）；<0 表示手在身体里 */
   fun distanceToBody(p: Vector3): Float {
+    if (species.flyer) return (p - pos).length() - halfWidth * 0.45f
     if (p.y > room.floorY + top + 0.1f) return 99f
     val f = forward()
     val a = pos - f * (back * 0.75f)
@@ -268,6 +307,10 @@ class Dinosaur(
     if (state == State.GONE) return
     reactCooldown = max(0f, reactCooldown - dt)
     fleeCooldown = max(0f, fleeCooldown - dt)
+    if (species.flyer) {
+      tickFlyer(dt, user, frozen)
+      return
+    }
     // 地面高度可能在房间对齐后变化：每帧都贴着地面
     pos = Vector3(pos.x, room.floorY, pos.z)
     val uf = Vector3(user.x, room.floorY, user.z)
@@ -281,6 +324,11 @@ class Dinosaur(
     stateTimer -= dt
     if (frozen && state != State.LEAVE) {
       play(species.animIdle)
+      return
+    }
+    if (wild && state != State.LEAVE && state != State.REACT && state != State.HAPPY) {
+      tickWild(dt, uf)
+      entity.setComponent(Transform(Pose(pos, rotation())))
       return
     }
 
@@ -312,6 +360,8 @@ class Dinosaur(
           state = State.IDLE
           idleTimer = 5f + Random.nextFloat() * 4f
           play(species.animIdle)
+          // 远古世界里：吼完之后就加入大家自由活动（宝宝继续跟着孩子）
+          if (area != null && !species.baby) wild = true
         }
       }
       State.IDLE -> {
@@ -485,6 +535,215 @@ class Dinosaur(
       return
     }
     idleTimer = 4f
+  }
+
+  // ------------------------------------------------------------------ 生态模式
+
+  private fun tickWild(dt: Float, user: Vector3) {
+    val a = area ?: return
+    when (state) {
+      State.FLEE -> {
+        if (walkPath(dt, species.walkSpeed * 1.9f * ratio.coerceAtLeast(0.35f), allowBackTurn = true) || stateTimer < 0f) {
+          path.clear()
+          state = State.IDLE
+          idleTimer = 3f + Random.nextFloat() * 3f
+          fleeCooldown = 4f
+          play(species.animIdle)
+        }
+      }
+      State.WANDER -> {
+        if (maybeFlee(user) || fleeFromPredator(a)) return
+        if (blockedByOther()) {
+          // 前面有别的恐龙：停下来，过一会儿换个方向
+          path.clear()
+          state = State.IDLE
+          idleTimer = 1.5f + Random.nextFloat() * 2f
+          play(species.animIdle)
+          return
+        }
+        if (walkPath(dt, species.walkSpeed * ratio.coerceAtLeast(0.35f))) {
+          state = State.IDLE
+          idleTimer = 5f + Random.nextFloat() * 9f
+          // 植食恐龙一半的时候低头吃东西
+          eatTimer = if (!species.carnivore && species.animEat >= 0 && Random.nextFloat() < 0.5f) 4f + Random.nextFloat() * 5f else 0f
+          play(if (eatTimer > 0f) species.animEat else species.animIdle)
+        }
+      }
+      else -> {
+        // IDLE（以及其他停着的状态）
+        if (state != State.IDLE) {
+          state = State.IDLE
+          play(species.animIdle)
+        }
+        if (maybeFlee(user) || fleeFromPredator(a)) return
+        if (eatTimer > 0f) {
+          eatTimer -= dt
+          if (eatTimer <= 0f) play(species.animIdle)
+        }
+        murmurTimer -= dt
+        if (murmurTimer <= 0f) {
+          murmurTimer = 12f + Random.nextFloat() * 18f
+          // 偶尔大吼一声，平时哼哼
+          val call = if (Random.nextFloat() < 0.25f) species.roars.randomOrNull() else species.murmurs.randomOrNull()
+          call?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
+          if (call != null && call in species.roars && eatTimer <= 0f) {
+            play(species.animRoar)
+            eatTimer = roarClip
+          }
+        }
+        idleTimer -= dt
+        if (idleTimer <= 0f) wildWander(a, user)
+      }
+    }
+  }
+
+  /** 生态模式：在活动范围里找一个新地方走过去 */
+  private fun wildWander(a: WildArea, user: Vector3) {
+    val cur = Vector3(pos.x - a.center.x, 0f, pos.z - a.center.z)
+    val curAng = atan2(cur.x, cur.z)
+    for (i in 0 until 14) {
+      val p: Vector3
+      if (species.id == "spinosaurus" && a.lake != null) {
+        // 棘龙喜欢在湖边转悠
+        val ang = Random.nextFloat() * 2f * PI.toFloat()
+        val r = a.lakeR + 2f + Random.nextFloat() * 5f
+        p = Vector3(a.lake.x + sin(ang) * r, room.floorY, a.lake.z + cos(ang) * r)
+      } else {
+        val ang = curAng + (Random.nextFloat() * 2f - 1f) * 1.1f
+        val r = a.rMin + Random.nextFloat() * (a.rMax - a.rMin)
+        p = Vector3(a.center.x + sin(ang) * r, room.floorY, a.center.z + cos(ang) * r)
+      }
+      if (!wildSpotOk(a, p, user)) continue
+      path.clear()
+      path.add(p)
+      state = State.WANDER
+      play(species.animWalk)
+      return
+    }
+    idleTimer = 3f
+  }
+
+  private fun wildSpotOk(a: WildArea, p: Vector3, user: Vector3): Boolean {
+    val lake = a.lake
+    if (lake != null && (Vector3(p.x - lake.x, 0f, p.z - lake.z)).length() < a.lakeR + halfWidth + 0.8f) return false
+    val toUser = Vector3(p.x - user.x, 0f, p.z - user.z).length()
+    if (toUser < (if (length < 3f) 2.5f else 3f + front)) return false
+    for (o in others()) {
+      if (o === this || o.state == State.GONE || o.species.flyer) continue
+      if (Vector3(p.x - o.pos.x, 0f, p.z - o.pos.z).length() < (length + o.length) * 0.45f + 1f) return false
+    }
+    return true
+  }
+
+  /** 前面不远处有别的恐龙挡着 */
+  private fun blockedByOther(): Boolean {
+    val f = forward()
+    for (o in others()) {
+      if (o === this || o.state == State.GONE || o.species.flyer) continue
+      val d = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z)
+      val dist = d.length()
+      if (dist < 1e-3f) continue
+      if (dist < (length + o.length) * 0.4f + 0.5f && f.dot(d * (1f / dist)) > 0.35f) return true
+    }
+    return false
+  }
+
+  /** 植食恐龙：大型掠食者（体长 6 米以上）走近 10 米以内就跑开 */
+  private fun fleeFromPredator(a: WildArea): Boolean {
+    if (species.carnivore || species.baby || fleeCooldown > 0f || length >= 20f) return false
+    var threat: Dinosaur? = null
+    var best = 10f
+    for (o in others()) {
+      if (o === this || !o.species.carnivore || o.species.flyer || o.length < 6f || o.state == State.GONE) continue
+      val d = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z).length()
+      if (d < best) {
+        best = d
+        threat = o
+      }
+    }
+    val t = threat ?: return false
+    val away = room.flat(pos - t.pos)
+    for (deg in listOf(0f, 40f, -40f, 80f, -80f)) {
+      val r = Math.toRadians(deg.toDouble()).toFloat()
+      val dir = Vector3(away.x * cos(r) - away.z * sin(r), 0f, away.x * sin(r) + away.z * cos(r))
+      var p = pos + dir * (8f + Random.nextFloat() * 4f)
+      // 不跑出活动范围太远
+      val fromC = Vector3(p.x - a.center.x, 0f, p.z - a.center.z)
+      if (fromC.length() > a.rMax + 6f) continue
+      val lake = a.lake
+      if (lake != null && Vector3(p.x - lake.x, 0f, p.z - lake.z).length() < a.lakeR + halfWidth + 0.5f) continue
+      p = Vector3(p.x, room.floorY, p.z)
+      path.clear()
+      path.add(p)
+      state = State.FLEE
+      stateTimer = 9f
+      fleeCooldown = 6f
+      eatTimer = 0f
+      play(species.animRun)
+      species.murmurs.randomOrNull()?.let { sounds.play(it.copy(pitch = it.pitch * 1.1f), headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
+      return true
+    }
+    fleeCooldown = 2f
+    return false
+  }
+
+  // ------------------------------------------------------------------ 翼龙
+
+  /** 翼龙：绕着圈飞，转弯时身体倾斜；远古世界里飞得高、圈大，偶尔俯冲下来；客厅里在头顶上方小圈盘旋 */
+  private fun tickFlyer(dt: Float, user: Vector3, frozen: Boolean) {
+    val a = area
+    val center = a?.center ?: Vector3(user.x, room.floorY, user.z)
+    if (frozen && state != State.LEAVE) return
+    flyT += dt
+    stateTimer -= dt
+    if (state == State.LEAVE) {
+      // 飞高、飞远，然后消失
+      flyHeightTarget += dt * 3f
+      flyRadiusTarget += dt * 4f
+      if (stateTimer < -6f) {
+        destroy()
+        return
+      }
+    } else if (a != null) {
+      swoopTimer -= dt
+      if (swoopTimer <= 0f) {
+        // 俯冲：低低地掠过一圈，再飞回高处
+        swoopTimer = 25f + Random.nextFloat() * 20f
+        flyHeightTarget = 3.2f + Random.nextFloat() * 1.5f
+        flyRadiusTarget = 7f + Random.nextFloat() * 5f
+      } else if (swoopTimer < 18f && flyHeightTarget < 5f) {
+        flyHeightTarget = 7f + Random.nextFloat() * 9f
+        flyRadiusTarget = 10f + Random.nextFloat() * 14f
+      }
+    } else {
+      // 客厅：在孩子头顶上方、天花板下面盘旋
+      val ceil = room.ceilingY - room.floorY
+      flyHeightTarget = (ceil - 0.45f).coerceIn(1.9f, 2.6f)
+      flyRadiusTarget = 1.6f
+    }
+    flyHeight += (flyHeightTarget - flyHeight) * (1f - kotlin.math.exp(-0.5f * dt))
+    flyRadius += (flyRadiusTarget - flyRadius) * (1f - kotlin.math.exp(-0.4f * dt))
+    val speed = if (a != null) 7f * ratio.coerceAtLeast(0.4f) else 1.6f
+    val angVel = flyDir * speed / max(0.5f, flyRadius)
+    flyAngle += angVel * dt
+    val bob = sin(flyT * 0.7f) * (if (a != null) 0.8f else 0.08f)
+    pos = Vector3(center.x + sin(flyAngle) * flyRadius, room.floorY + flyHeight + bob, center.z + cos(flyAngle) * flyRadius)
+    // 前进方向 = 圆的切线；转弯时朝圆心倾斜
+    val tangent = Vector3(cos(flyAngle) * flyDir, 0f, -sin(flyAngle) * flyDir)
+    yaw = atan2(tangent.x, tangent.z)
+    val toCenter = Vector3(-sin(flyAngle), 0f, -cos(flyAngle))
+    val bank = (speed * speed / max(0.5f, flyRadius) / 9.8f).coerceIn(0.15f, 0.6f)
+    val up = (UP + toCenter * bank).normalize()
+    val climb = (flyHeightTarget - flyHeight).coerceIn(-2f, 2f) * 0.08f
+    flyRot = Quaternion.lookRotation((tangent + UP * climb).normalize(), up)
+    play(species.animWalk)
+    callTimer -= dt
+    if (callTimer <= 0f) {
+      callTimer = 14f + Random.nextFloat() * 16f
+      species.murmurs.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
+    }
+    reactCooldown = max(0f, reactCooldown - dt)
+    entity.setComponent(Transform(Pose(pos, flyRot)))
   }
 
   /** 沿着路径走。返回 true = 走到终点了。 */

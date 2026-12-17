@@ -66,6 +66,9 @@ class DinoRoom(private val activity: AppSystemActivity) {
     const val USE_OCCLUSION = true
   }
 
+  /** 远古世界（虚拟场景）开着 */
+  var virtual = false
+
   var hasRoom = false
     private set
   var floorY = 0f
@@ -255,6 +258,25 @@ class DinoRoom(private val activity: AppSystemActivity) {
 
   /** 点 (x, z) 是否在房间里（checkRoom = false 时不管）、并且离家具至少 margin 米 */
   fun isFree(x: Float, z: Float, margin: Float, checkRoom: Boolean = true): Boolean {
+    // 远古世界里看不到真实房间：恐龙在虚拟的大地上走，不管墙和家具
+    if (virtual) return true
+    return isFreeReal(x, z, margin, checkRoom)
+  }
+
+  /** 远古世界开着时，孩子离真实的墙或家具是不是太近了（用来自动切回透视，防止撞到） */
+  fun nearObstacle(x: Float, z: Float, margin: Float): Boolean {
+    if (!hasRoom) return false
+    if (furniture.any { it.contains(x, z, margin) }) return true
+    val r = room ?: return false
+    for ((dx, dz) in listOf(margin to 0f, -margin to 0f, 0f to margin, 0f to -margin)) {
+      try {
+        if (!r.isPositionInRoom(Vector3(x + dx, floorY + 0.3f, z + dz), false)) return true
+      } catch (_: Throwable) {}
+    }
+    return false
+  }
+
+  private fun isFreeReal(x: Float, z: Float, margin: Float, checkRoom: Boolean): Boolean {
     val r = room
     if (checkRoom && hasRoom && r != null) {
       try {

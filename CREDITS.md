@@ -41,8 +41,14 @@
 | 伶盗龙 3D 模型（velociraptor.glb） | 恐龙博物馆 | Tomas Ibar（Sketchfab） | https://sketchfab.com/3d-models/b227da6c817043ab9a249dbbd127db67 | CC BY 4.0 | 同上 |
 | 长脖子蜥脚类恐龙 3D 模型（原名 Paluxysaurus，现归入波塞冬龙 Sauroposeidon）（paluxysaurus.glb） | 恐龙博物馆 | Julian Johnson-Mortimer（Sketchfab） | https://sketchfab.com/3d-models/afb6b5c7221b4f43a40762cdd9cdf90c | CC BY 4.0 | 同上；运行时放大到约 27 米 |
 | 蜥结龙 3D 模型（sauropelta.glb） | 恐龙博物馆 | Julian Johnson-Mortimer（Sketchfab） | https://sketchfab.com/3d-models/da2bc6ed57404f9f8ed56a975d674b2a | CC BY 4.0 | 同上 |
+| 棘龙 3D 模型（spinosaurus.glb） | 恐龙博物馆 | Julian Johnson-Mortimer，"Spinosaurus"（Sketchfab） | https://sketchfab.com/3d-models/4f2332ee93874d59a55fb60ed2873ec2 | CC BY 4.0 | 同上 |
+| 禽龙 3D 模型（iguanodon.glb） | 恐龙博物馆 | Digital3dWorld，"Iguanodon"（Sketchfab） | https://sketchfab.com/3d-models/2dae61d169e346829b85998526091107 | CC BY 4.0 | 同上 |
+| 食肉牛龙 3D 模型（carnotaurus.glb） | 恐龙博物馆 | Cenker Turhan，"CARNOTAURUS"（Sketchfab） | https://sketchfab.com/3d-models/ab2350d7cd7e4727ad6052edfceb35c9 | CC BY 4.0 | 同上 |
+| 肿头龙 3D 模型（pachycephalosaurus.glb） | 恐龙博物馆 | seirogan，"Pachycephalosaurus_animation"（Sketchfab） | https://sketchfab.com/3d-models/740349873ae244ef8a19155b525d9193 | CC BY 4.0 | 同上 |
+| 鸟掌翼龙 3D 模型（ornithocheirus.glb，带飞行动画） | 恐龙博物馆 | Digital3dWorld，"Ornithocheirus"（Sketchfab） | https://sketchfab.com/3d-models/02d6ca0e98db474fa307b877ad2db90b | CC BY 4.0 | 同上（翼龙没有改下巴动画）；运行时翼展缩到约 4.5 米 |
+| 远古世界场景（models/world/prehistoric.glb）和天空（textures/sky_prehistoric.jpg） | 恐龙博物馆 | 本项目程序化生成（tools/world/gen.mjs、sky.mjs） | — | 自有 | 无第三方素材 |
 | 恐龙宝宝（霸王龙宝宝、三角龙宝宝） | 恐龙博物馆 | 同上面霸王龙、三角龙模型，运行时缩小到约 1 米 | 同上 | CC BY 4.0 | 只是缩小，没有改外形 |
-| 上面 6 个模型的骨骼绑定和待机/吼叫/吃东西/走路动画 | 恐龙博物馆 | Vincent Serpico，dino-pals 项目（程序化 Blender 绑定流程） | https://github.com/VincentAZ/dino-pals （文件在 web/public/assets/dinos/） | 代码 MIT；模型仍按各自作者的 CC BY 4.0 | 同上 |
+| 上面 11 个模型的骨骼绑定和待机/吼叫/吃东西/走路（翼龙是飞行）动画 | 恐龙博物馆 | Vincent Serpico，dino-pals 项目（程序化 Blender 绑定流程） | https://github.com/VincentAZ/dino-pals （文件在 web/public/assets/dinos/） | 代码 MIT；模型仍按各自作者的 CC BY 4.0 | 同上 |
 | 声音都在 dino/src/main/assets/audio/dino/。霸王龙吼叫、喘气、低吼（rex_roar1/2、rex_huff1、rex_growl1.wav） | 恐龙博物馆 | CaveboyTup，"T-rex Calls"（经上面镜像剪辑） | https://opengameart.org/content/t-rex-calls | CC0 1.0 | 由 OGG 转为 WAV（单声道 44.1 kHz） |
 | 伶盗龙叫声（raptor_call1.wav） | 恐龙博物馆 | CaveboyTup，"Small Dino Raspy Calls" | https://opengameart.org/content/small-dino-raspy-calls | CC0 1.0 | 由 OGG 转为 WAV |
 | 三角龙吼叫/哼声、植食恐龙叫声、呼吸声（trike_bellow1、trike_snort1、grazer_call1/2、breath.wav） | 恐龙博物馆 | rubberduck，"80 CC0 creature SFX #2" | https://opengameart.org/content/80-cc0-creture-sfx-2 | CC0 1.0 | 由 OGG 转为 WAV；运行时调低音调 |
@@ -50,11 +56,11 @@
 | 脚步声（stomp2.wav） | 恐龙博物馆 | rubberduck，"80 CC0 creature SFX #2" | https://opengameart.org/content/80-cc0-creture-sfx-2 | CC0 1.0 | 由 OGG 转为 WAV |
 | 资料卡、名牌、按钮、尺子、提示牌 | 恐龙博物馆 | 本项目代码程序化生成（dino 模块 DinoVisuals.kt） | — | 自有 | 无第三方素材 |
 
-恐龙模型的修改：从 dino-pals 下载的 GLB 去掉了低精度（LOD1）网格，解开 Draco 网格压缩，把 KTX2 贴图转成 JPEG/PNG，重新归一化蒙皮权重，并把接缝处同一位置的顶点统一成相同的骨骼权重（否则动起来皮肤会裂开）；逐帧调整根骨骼高度，让待机、吼叫、走路时脚掌都踩在地面上；吼叫时的下巴动作是本项目重新做的（先微张、快速张开、张着时轻微颤动、再慢慢合上，张开角度按物种：霸王龙 28°、伶盗龙 32°、其他植食恐龙 12–14°），嘴角附近头部和下颌的蒙皮权重分得更干净，霸王龙和伶盗龙把横跨嘴线的皮肤剪下来做成深色口腔内壁（张嘴时不再拉出一片变形的贴图）；霸王龙每颗牙齿整体跟着牙龈动、不再被拉变形；霸王龙走路时两条腿的动作是本项目重新生成的（脚掌踩地往后、抬腿往前，用两段骨骼 IK 算膝盖），原动画会"垫步"；三角龙左后腿的小腿和脚掌不跟着转（原模型这只脚的形状和骨骼对不上，转起来会扭成一片），材质金属度改 0；皮肤粗糙度统一改成 0.93、去掉粗糙度贴图（原来太亮，像塑料）；另存一份只用低精度网格、贴图缩到 256 像素、不带骨骼动画的静态版（static/，展台上的小恐龙用）。外形和动画没有改动，运行时按真实体长缩放。
+恐龙模型的修改：从 dino-pals 下载的 GLB 去掉了低精度（LOD1）网格，解开 Draco 网格压缩，把 KTX2 贴图转成 JPEG/PNG，重新归一化蒙皮权重，并把接缝处同一位置的顶点统一成相同的骨骼权重（否则动起来皮肤会裂开）；逐帧调整根骨骼高度，让待机、吼叫、走路时脚掌都踩在地面上；吼叫时的下巴动作是本项目重新做的（先微张、快速张开、张着时轻微颤动、再慢慢合上，张开角度按物种：霸王龙 28°、伶盗龙 32°、其他植食恐龙 12–14°），嘴角附近头部和下颌的蒙皮权重分得更干净，霸王龙和伶盗龙把横跨嘴线的皮肤剪下来做成深色口腔内壁（张嘴时不再拉出一片变形的贴图）；霸王龙每颗牙齿整体跟着牙龈动、不再被拉变形；第二批模型的下巴张开角度：棘龙 22°、食肉牛龙 24°、肿头龙 14°、禽龙 12°，棘龙也做了深色口腔内壁、每颗牙齿整体跟着牙床动；霸王龙走路时两条腿的动作是本项目重新生成的（脚掌踩地往后、抬腿往前，用两段骨骼 IK 算膝盖），原动画会"垫步"；三角龙左后腿的小腿和脚掌不跟着转（原模型这只脚的形状和骨骼对不上，转起来会扭成一片），材质金属度改 0；皮肤粗糙度统一改成 0.93、去掉粗糙度贴图（原来太亮，像塑料）；另存一份只用低精度网格、贴图缩到 256 像素、不带骨骼动画的静态版（static/，展台上的小恐龙用）。外形和动画没有改动，运行时按真实体长缩放。
 
 恐龙的体长、体重、年代、产地取常见科普数值（不同研究估计有出入，所以写"约"），参考：
 - 美国自然历史博物馆、伦敦自然历史博物馆的恐龙介绍页（Natural History Museum "Dino Directory"）
-- 维基百科对应条目（Tyrannosaurus、Triceratops、Sauroposeidon、Stegosaurus、Sauropelta、Velociraptor）及其引用的研究
+- 维基百科对应条目（Tyrannosaurus、Triceratops、Sauroposeidon、Stegosaurus、Sauropelta、Velociraptor、Spinosaurus、Iguanodon、Carnotaurus、Pachycephalosaurus、Ornithocheirus）及其引用的研究
 
 ## 软件与 SDK
 

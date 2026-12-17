@@ -8,7 +8,10 @@
 //   3. 比大小：恐龙旁边立起一把尺子，标出"你有多高"和"恐龙臀部有多高"；
 //      把手举高，尺子上会显示"你的手"能够到的高度；
 //   4. 用手摸一摸恐龙，它会转过来叫一声；
-//   5. 展台下面两个按钮："真实大小 / 房间大小"切换、"再见"让恐龙离开。
+//   5. 展台下面四个按钮："真实大小 / 房间大小"切换、"比大小"尺子、"远古世界"、"再见"让恐龙离开。
+//   7. 可以同时叫出好几只（客厅里最多 3 只，排开站，不重叠）；
+//   8. "远古世界"：透视换成一亿年前的虚拟场景，十几只史前生物在周围自由活动（吃东西、散步、
+//      躲开掠食者、互相让路），翼龙在天上盘旋；走到真实的墙或家具附近会自动切回透视。
 //   6. 每玩 15 分钟提醒休息 20 秒，玩满 30 分钟就收起来（和太阳系一样）。
 
 package io.github.xperia888.livingroom.dino
@@ -61,7 +64,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     private const val SHELF_HEIGHT_RATIO = 0.72f
     /** 小恐龙模型的长度（米）和间距 */
     private const val MINI_LEN = 0.12f
-    private const val MINI_GAP = 0.17f
+    private const val MINI_GAP = 0.155f
+    /** 第二排比第一排低多少（米） */
+    private const val ROW2_DY = -0.13f
+    /** 按钮比第一排低多少（米） */
+    private const val BTN_DY = -0.27f
     /** 手碰到小恐龙/按钮的距离（米）。手的位置大约在手掌中心，所以留得宽一点。 */
     private const val TOUCH_R = 0.10f
     /** 手靠近到这个距离，小恐龙就放大一点，告诉孩子"要选它了" */
@@ -139,11 +146,24 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     ),
     BREAK("休息一下吧！眨眨眼睛，看看远处的东西 20 秒。", "Time for a break! Blink and look at something far away for 20 seconds."),
     OVER("今天的恐龙博物馆就逛到这里啦！摘下头显，休息一下眼睛吧。", "That's all for today! Take off the headset and rest your eyes."),
+    WORLD(
+        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞。用手碰展台上的小模型，还能再叫来一只。",
+        "Welcome to 100 million years ago! Look around – dinosaurs are roaming and pterosaurs are flying. Touch a model to call one more.",
+    ),
+    CAREFUL("小心！前面有真实的墙或家具，先切回客厅画面。往房间中间走一走就能回到远古世界。", "Careful! A real wall or furniture is near. Step back to the middle of the room to return."),
   }
 
   private val room = DinoRoom(activity)
   private val sounds = DinoSounds(activity.scene)
   private val reminder = BreakReminder()
+  private val world = DinoWorld(activity)
+  /** 现在场景里所有的史前生物（不含正在离开的） */
+  private val dinos = mutableListOf<Dinosaur>()
+  /** 孩子自己叫出来的（按先后顺序），客厅里最多留 3 只 */
+  private val summoned = mutableListOf<Dinosaur>()
+  /** 孩子离墙/家具太近的时间、离开的时间（切回透视的防抖） */
+  private var nearObstacleT = 0f
+  private var clearT = 0f
 
   private var realSize = true
   private var current: Dinosaur? = null
@@ -156,6 +176,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private lateinit var sizeBtn: TextQuad
   private lateinit var byeBtn: TextQuad
   private lateinit var rulerBtn: TextQuad
+  private lateinit var worldBtn: TextQuad
   /** 恐龙宝宝被摸头时头上冒出的"开心"牌子 */
   private lateinit var heart: TextQuad
   private var heartTimer = 0f
@@ -214,11 +235,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun uri(name: String) = "mesh://dino/$name/${uriCount++}"
 
-  /** 展台上主排的小恐龙数量（后面的是前排的恐龙宝宝） */
-  private val mainCount: Int get() = minis.count { !it.first.baby }
+  /** 展台第一排的小模型数量（后面的是第二排：新加的史前生物 + 宝宝） */
+  private val mainCount: Int get() = DinoCatalog.ROW1.size
 
-  /** 展台小模型的长度：宝宝小一号 */
-  private fun miniLen(s: DinoSpecies): Float = if (s.baby) MINI_LEN * 0.6f else MINI_LEN
+  /** 展台小模型的长度：宝宝小一号；翼龙翅膀很宽，按翼展算 */
+  private fun miniLen(s: DinoSpecies): Float = if (s.baby) MINI_LEN * 0.6f else if (s.flyer) MINI_LEN * 0.6f else MINI_LEN
 
   fun create() {
     sounds.preload(DinoCatalog.ALL)
@@ -238,6 +259,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     sizeBtn = TextQuad(uri("btn-size"), BTN_W, BTN_H, sizeButtonBitmap())
     byeBtn = TextQuad(uri("btn-bye"), BTN_W, BTN_H, DinoVisuals.button("再见", "Bye-bye", false))
     rulerBtn = TextQuad(uri("btn-ruler"), BTN_W, BTN_H, rulerButtonBitmap())
+    worldBtn = TextQuad(uri("btn-world"), BTN_W, BTN_H, worldButtonBitmap())
     heart = TextQuad(uri("heart"), MARK_W, MARK_H, DinoVisuals.marker("♥ 好开心！ Happy!", Color.argb(235, 220, 70, 120)))
     youMark = TextQuad(uri("mark-you"), MARK_W, MARK_H, DinoVisuals.marker("你", Color.argb(230, 40, 110, 200)))
     handMark = TextQuad(uri("mark-hand"), MARK_W, MARK_H, DinoVisuals.marker("你的手", Color.argb(230, 40, 150, 90)))
@@ -309,10 +331,13 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val touchReady = elapsed > 2f && (roomSettled || elapsed > 8f)
     if (!frozen && !shelfHidden && touchReady) handleTouches(head, hands)
 
-    current?.tick(dt, head.t, frozen)
-    if (current?.state == Dinosaur.State.GONE) current = null
-    for (d in leaving) d.tick(dt, head.t, false)
+    for (d in dinos.toList()) d.tick(dt, head.t, frozen)
+    dinos.removeAll { it.state == Dinosaur.State.GONE }
+    summoned.removeAll { it.state == Dinosaur.State.GONE }
+    if (current?.state == Dinosaur.State.GONE) current = summoned.lastOrNull()
+    for (d in leaving.toList()) d.tick(dt, head.t, false)
     leaving.removeAll { it.state == Dinosaur.State.GONE }
+    updateWorldSafety(head, dt)
 
     updateHeart(head, dt)
     updateCard(head, dt)
@@ -333,7 +358,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
         TAG,
         "dbg head=${head.t} fwd=${head.forward()} shelf=$shelfPos yaw=$shelfYaw hidden=$shelfHidden " +
             "mini0=${if (minis.isNotEmpty()) miniPos(0) else null} hands=$hands msg=$currentMsg " +
-            "dino=${d?.species?.id} state=${d?.state} pos=${d?.pos} scale=${d?.scale} card=${card?.visible}",
+            "dino=${d?.species?.id} state=${d?.state} pos=${d?.pos} scale=${d?.scale} card=${card?.visible} " +
+            "world=${world.on} peek=${world.peeking} count=${dinos.size}",
     )
   }
 
@@ -402,11 +428,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val p = shelfPos ?: Vector3(0f, -20f, 0f)
     val n = mainCount
     if (i >= n) {
-      // 恐龙宝宝：前排、稍低一点，居中
+      // 第二排：在第一排名牌下面，稍微靠近孩子一点，互相不挡
       val nb = minis.size - n
-      // 第二排：在主排名牌下面，左右分开，互相不挡
-      val x = (i - n - (nb - 1) / 2f) * 0.26f
-      return p + shelfRight() * x - shelfForward() * 0.03f + UP * -0.12f
+      val x = (i - n - (nb - 1) / 2f) * MINI_GAP
+      val z = -abs(x) * 0.25f - 0.03f
+      return p + shelfRight() * x + shelfForward() * z + UP * ROW2_DY
     }
     val x = (i - (n - 1) / 2f) * MINI_GAP
     // 两边的稍微往前一点，排成弧形
@@ -419,11 +445,19 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     return miniPos(i) + UP * (s.modelTop * miniLen(s) / s.modelLength * 0.5f)
   }
 
-  private fun sizeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * -0.22f + UP * -0.23f - shelfForward() * 0.01f
+  private fun btnPos(slot: Int): Vector3 =
+      (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * ((slot - 1.5f) * 0.21f) + UP * BTN_DY - shelfForward() * 0.04f
 
-  private fun byeBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * 0.22f + UP * -0.23f - shelfForward() * 0.01f
+  private fun sizeBtnPos(): Vector3 = btnPos(0)
 
-  private fun rulerBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * -0.23f - shelfForward() * 0.01f
+  private fun rulerBtnPos(): Vector3 = btnPos(1)
+
+  private fun worldBtnPos(): Vector3 = btnPos(2)
+
+  private fun byeBtnPos(): Vector3 = btnPos(3)
+
+  private fun worldButtonBitmap(): Bitmap =
+      if (world.on) DinoVisuals.button("回到客厅", "Back home", true) else DinoVisuals.button("远古世界", "Ancient world", false)
 
   private fun rulerButtonBitmap(): Bitmap = DinoVisuals.button(if (rulerOn) "比大小：开" else "比大小", if (rulerOn) "Compare: on" else "Compare", rulerOn)
 
@@ -452,8 +486,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       sizeBtn.show(false)
       byeBtn.show(false)
       rulerBtn.show(false)
+      worldBtn.show(false)
       return
     }
+    worldBtn.show(true)
+    worldBtn.place(worldBtnPos(), faceQ)
     sizeBtn.show(true)
     sizeBtn.place(sizeBtnPos(), faceQ)
     byeBtn.show(current != null)
@@ -560,8 +597,22 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       dismiss()
       return
     }
-    // 摸恐龙
-    val d = current ?: return
+    if (touched("world", worldBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
+      touchCooldown = 1.5f
+      setWorld(!world.on, head)
+      return
+    }
+    // 摸恐龙：离手最近的那一只
+    var d: Dinosaur? = null
+    var dBest = Float.MAX_VALUE
+    for (c in dinos) {
+      val dd = hands.minOf { c.distanceToBody(it) }
+      if (dd < dBest) {
+        dBest = dd
+        d = c
+      }
+    }
+    if (d == null) return
     if (d.species.baby) {
       val hp = d.headPos()
       val r = max(0.15f, d.top * 0.35f)
@@ -569,15 +620,17 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val wasHead = handInside["pet"] ?: true
       handInside["pet"] = onHead
       if (onHead && !wasHead && d.onPetted(head.t)) {
+        current = d
         heartTimer = 1.8f
         return
       }
     }
-    val near = hands.any { d.distanceToBody(it) < DINO_TOUCH }
+    val near = dBest < DINO_TOUCH
     val was = handInside["dino"] ?: true
     handInside["dino"] = near
     if (near && !was) {
       d.onTouched(head.t)
+      current = d
       showCard(d.species)
     }
   }
@@ -603,6 +656,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
         shelfDrift = 0f
         shelfOutOfView = 0f
         room.refreshIfMoved()
+        // 远古世界：回正后重新把场景放到孩子脚下、面前
+        if (world.on) setWorld(true, head)
       }
     }
     lastHeadPos = head.t
@@ -624,7 +679,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   // ------------------------------------------------------------------ 召唤 / 离开
 
   private fun scaleFor(s: DinoSpecies): Float {
-    if (realSize) return s.realScale
+    // 翼龙在客厅里：翼展缩到约 1.4 米，免得翅膀穿墙
+    if (s.flyer && !world.on) return min(s.realScale, 1.4f / s.modelWidth)
+    if (realSize || world.on) return s.realScale
     // 房间大小：最高不超过 1.6 米、最长不超过 3.5 米（小的保持真实大小）
     val roomH = (room.ceilingY - room.floorY - 0.4f).coerceIn(1.2f, 1.6f)
     return min(s.realScale, min(roomH / s.modelTop, 3.5f / s.modelLength))
@@ -636,23 +693,57 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       showCard(s)
       return
     }
-    // 换恐龙：旧的（包括还在走开的）马上消失，新旧两只不会叠在一起
-    current?.destroy()
-    current = null
-    for (d in leaving) d.destroy()
-    leaving.clear()
-    val old = selected
+    if (force) {
+      // 切换真实大小/房间大小：孩子叫出来的那几只都换掉
+      for (d in summoned) {
+        d.destroy()
+        dinos.remove(d)
+      }
+      summoned.clear()
+      current = null
+    }
+    // 客厅里最多 3 只（远古世界里最多 6 只）：再多就让最早叫出来的那只离开
+    val cap = if (world.on) 6 else 3
+    while (summoned.size >= cap) {
+      val old = summoned.removeAt(0)
+      dinos.remove(old)
+      old.leave()
+      leaving += old
+    }
+    val oldSel = selected
     selected = s
-    refreshTags(old, s)
+    refreshTags(oldSel, s)
     val scale = scaleFor(s)
     val top = s.modelTop * scale
     val half = s.modelLength * scale / 2f
-    // 恐龙出现在展台正前方（展台朝向 = 孩子面对的方向）
-    val fwd = if (shelfPos != null) shelfForward() else room.flat(head.forward())
+    val front = s.modelFront * scale
+    // 恐龙出现在展台正前方（展台朝向 = 孩子面对的方向）；前面已经有恐龙了，就往左右错开站
+    val fwd0 = if (shelfPos != null) shelfForward() else room.flat(head.forward())
     val user = Vector3(head.t.x, room.floorY, head.t.z)
-    val entrance = room.chooseEntrance(user, fwd, top, half, s.modelFront * scale, preferCouch = top < 1.3f)
+    var fwd = fwd0
+    for (deg in listOf(0f, 35f, -35f, 65f, -65f, 95f, -95f)) {
+      val r = Math.toRadians(deg.toDouble()).toFloat()
+      val f = Vector3(fwd0.x * cos(r) - fwd0.z * sin(r), 0f, fwd0.x * sin(r) + fwd0.z * cos(r))
+      val spot = user + f * ((if (half * 2f < 3f) 1.2f else 1.8f) + front)
+      val clash =
+          dinos.any {
+            !it.species.flyer && !s.flyer && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + half * 2f) * 0.4f + 0.6f
+          }
+      if (!clash) {
+        fwd = f
+        break
+      }
+    }
+    val entrance =
+        if (world.on) {
+          // 远古世界：从远处的蕨丛里走过来（大恐龙照样会冲过来）
+          Entrance(user + fwd * (16f + half), user + fwd * 7f, "从远处的蕨丛里走过来", Vector3(-fwd.x, 0f, -fwd.z), 30f)
+        } else room.chooseEntrance(user, fwd, top, half, front, preferCouch = top < 1.3f)
     Log.i(TAG, "summon ${s.id} scale=$scale top=$top ${entrance.kindZh}")
-    current = Dinosaur(s, scale, room, sounds, entrance, head.t)
+    val d = Dinosaur(s, scale, room, sounds, entrance, head.t, area = if (world.on) wildArea() else null, others = { dinos })
+    dinos += d
+    summoned += d
+    current = d
     everSummoned = true
     if (currentMsg == Msg.HINT) hideMessage()
     showCard(s)
@@ -661,14 +752,122 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private fun dismiss() {
     current?.let {
       it.leave()
+      dinos.remove(it)
+      summoned.remove(it)
       leaving += it
     }
+    current = summoned.lastOrNull()
+    val old = selected
+    selected = current?.species
+    refreshTags(old, selected)
+    if (current == null) {
+      card?.show(false)
+      cardTimer = 0f
+    }
+  }
+
+  // ------------------------------------------------------------------ 远古世界
+
+  private fun wildArea(): Dinosaur.WildArea = Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R)
+
+  /** 打开/关闭远古世界。打开时在周围放一群史前生物，关闭时它们都消失、回到客厅 */
+  private fun setWorld(on: Boolean, head: Pose) {
+    for (d in dinos) d.destroy()
+    dinos.clear()
+    summoned.clear()
+    for (d in leaving) d.destroy()
+    leaving.clear()
     current = null
     val old = selected
     selected = null
     refreshTags(old, null)
     card?.show(false)
     cardTimer = 0f
+    val user = Vector3(head.t.x, room.floorY, head.t.z)
+    if (on) {
+      world.enable(user, room.floorY, room.flat(head.forward()))
+      room.virtual = true
+      spawnHerd()
+      showMessage(Msg.WORLD, 14f)
+    } else {
+      world.disable()
+      room.virtual = false
+      if (currentMsg == Msg.WORLD || currentMsg == Msg.CAREFUL) hideMessage()
+    }
+    worldBtn.set(worldButtonBitmap())
+    shelfPos = null
+  }
+
+  /**
+   * 远古世界开场的一群：每种放在孩子周围不同方向（角度相对孩子面对的方向，度），互相隔开。
+   * 共 13 只：太多会让头显变卡。
+   */
+  private fun spawnHerd() {
+    data class Spot(val s: DinoSpecies, val count: Int, val dMin: Float, val dMax: Float, val aMin: Float, val aMax: Float)
+    val plan =
+        listOf(
+            Spot(DinoCatalog.TRICERATOPS, 2, 12f, 16f, -25f, 25f),
+            Spot(DinoCatalog.SAUROPOSEIDON, 1, 24f, 28f, 40f, 75f),
+            Spot(DinoCatalog.STEGOSAURUS, 1, 13f, 17f, -75f, -45f),
+            Spot(DinoCatalog.IGUANODON, 2, 10f, 14f, 95f, 140f),
+            Spot(DinoCatalog.TREX, 1, 22f, 26f, 160f, 200f),
+            Spot(DinoCatalog.VELOCIRAPTOR, 2, 8f, 10f, -135f, -100f),
+            Spot(DinoCatalog.PACHYCEPHALOSAURUS, 1, 9f, 12f, 55f, 85f),
+            Spot(DinoCatalog.ORNITHOCHEIRUS, 2, 0f, 0f, 0f, 360f),
+        )
+    val area = wildArea()
+    val c = world.center
+    for (p in plan) {
+      for (k in 0 until p.count) {
+        var spot = c
+        for (tries in 0 until 12) {
+          val deg = p.aMin + (p.aMax - p.aMin) * kotlin.random.Random.nextFloat()
+          val dist = p.dMin + (p.dMax - p.dMin) * kotlin.random.Random.nextFloat()
+          spot = world.toWorld(Vector3(sin(Math.toRadians(deg.toDouble()).toFloat()) * dist, 0f, cos(Math.toRadians(deg.toDouble()).toFloat()) * dist))
+          val len = p.s.lengthM
+          val clash = dinos.any { !it.species.flyer && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + len) * 0.45f + 1f }
+          if (!clash || p.s.flyer) break
+        }
+        addWild(p.s, spot, area)
+      }
+    }
+    // 棘龙在湖边
+    val lake = world.lake
+    val toUser = room.flat(c - lake)
+    addWild(DinoCatalog.SPINOSAURUS, lake + toUser * (DinoWorld.LAKE_R + 4f), area)
+    // 一只三角龙宝宝跟在孩子身边
+    val baby = DinoCatalog.TRICERATOPS_BABY
+    val bspot = world.toWorld(Vector3(1.6f, 0f, 2.2f))
+    val be = Entrance(bspot + Vector3(0f, 0f, 0.01f), bspot, "宝宝", null, 0f)
+    dinos += Dinosaur(baby, baby.realScale, room, sounds, be, Vector3(c.x, c.y + 1.5f, c.z), area = area, others = { dinos })
+  }
+
+  private fun addWild(s: DinoSpecies, spot: Vector3, area: Dinosaur.WildArea) {
+    // 随便朝一个方向（侧身对着孩子的更好看）
+    val toUser = room.flat(world.center - spot)
+    val side = Vector3(-toUser.z, 0f, toUser.x) * (if (kotlin.random.Random.nextBoolean()) 1f else -1f)
+    val e = Entrance(Vector3(spot.x, room.floorY, spot.z), Vector3(spot.x, room.floorY, spot.z) + side, "生态", null, 0f)
+    dinos += Dinosaur(s, s.realScale, room, sounds, e, world.center + UP * 1.5f, area = area, others = { dinos }, spawnWild = true)
+  }
+
+  /** 远古世界里看不到真实房间：孩子走到离墙或家具约 0.45 米以内，就切回透视并提醒 */
+  private fun updateWorldSafety(head: Pose, dt: Float) {
+    if (!world.on) return
+    val near = room.nearObstacle(head.t.x, head.t.z, 0.45f)
+    if (near) {
+      nearObstacleT += dt
+      clearT = 0f
+    } else {
+      clearT += dt
+      nearObstacleT = 0f
+    }
+    if (near && !world.peeking) {
+      world.peek(true)
+      showMessage(Msg.CAREFUL, 0f)
+    } else if (!near && world.peeking && clearT > 1.0f) {
+      world.peek(false)
+      if (currentMsg == Msg.CAREFUL) hideMessage()
+    }
   }
 
   private fun refreshTags(old: DinoSpecies?, now: DinoSpecies?) {
@@ -717,7 +916,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun updateRuler(head: Pose, dt: Float, hands: List<Vector3>) {
     val d = current
-    val show = rulerOn && d != null && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.FLEE || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
+    val show = rulerOn && d != null && !d.species.flyer && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.FLEE || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
     if (!show) {
       ruler?.show(false)
       youMark.show(false)
@@ -832,6 +1031,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     when (reminder.state) {
       BreakReminder.State.BREAK -> showMessage(Msg.BREAK, 0f)
       BreakReminder.State.SESSION_OVER -> {
+        if (world.on) setWorld(false, activity.scene.getViewerPose())
         dismiss()
         shelfHidden = true
         showMessage(Msg.OVER, 0f)

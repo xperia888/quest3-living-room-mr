@@ -351,7 +351,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       shelfYaw = targetYaw
     } else {
       // 手在展台附近时不动；走开或转身比较多、持续 1.5 秒以上才慢慢跟过来
-      val handNear = hands.any { (it - cur).length() < 0.35f }
+      val handNear = hands.any { (it - cur).length() < 0.5f }
       var dYaw = targetYaw - shelfYaw
       while (dYaw > Math.PI) dYaw -= (2 * Math.PI).toFloat()
       while (dYaw < -Math.PI) dYaw += (2 * Math.PI).toFloat()

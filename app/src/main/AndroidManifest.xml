@@ -16,6 +16,8 @@
   <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
   <!-- 透视：看到真实的客厅 -->
   <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+  <!-- 不受安全边界（Guardian）限制：走出边界圈时太阳系不会消失（透视应用才允许） -->
+  <uses-feature android:name="com.oculus.feature.BOUNDARYLESS_APP" android:required="true" />
   <!-- 场景识别：读取地板、墙和家具的位置（首次启动会弹窗请求"空间数据"权限） -->
   <uses-permission android:name="com.oculus.permission.USE_SCENE" />
   <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" />

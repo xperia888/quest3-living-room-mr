@@ -96,6 +96,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     private const val MOON_GRAB_RADIUS = 0.028f
     /** 手离地球或月球多近（米）时，月球自动让开 */
     private const val MOON_REACH = 0.22f
+    /** 移动太阳系的把手：直径、相对太阳系中心的位置（太阳正下方） */
+    private const val MOVER_D = 0.05f
+    private val MOVER_OFFSET = Vector3(0f, -0.17f, 0f)
     /** 地球拿在手里时，月球放大的倍数 */
     private const val MOON_WITH_EARTH_SCALE = 2f
     private const val EARTH_GRAB_RADIUS = 0.04f
@@ -195,6 +198,18 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private var layout = SolarLayout.compute(FOLLOW_RADIUS)
   private var center = Vector3(0f)
   private var placed = false
+
+  /** 握住整个太阳系用的"把手"：太阳正下方一颗发光的小球 */
+  private lateinit var mover: Entity
+  private lateinit var moverTag: Entity
+  private var moverHeld = false
+  /** 握住把手那一刻：太阳系中心相对把手的偏移 */
+  private var moverOffset = Vector3(0f)
+  /** 用户调过的高度（相对腰部高度，米） */
+  private var heightOffset = 0f
+  /** 现在正拿在手里的那颗星球（同一时间只允许一颗） */
+  private var activeBody: Body? = null
+  private val grabEnabled = HashMap<Long, Boolean>()
   private var following = false
   private var offTimer = 0f
   private var interactTimer = 0f
@@ -318,7 +333,94 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     orbits = Entity.create(listOf(Transform(Pose(Vector3(0f, -10f, 0f)))))
     rebuildOrbits()
     sunActivity = SunActivity(activity).also { it.create() }
+    createMover()
   }
+
+  private fun createMover() {
+    val uri = "mesh://mover"
+    activity.registerMeshCreator(uri) { _: Entity ->
+      val mat =
+          SceneMaterial(SceneTexture(moverBitmap()), AlphaMode.TRANSLUCENT, SceneMaterial.UNLIT_SHADER).apply {
+            setSidedness(MaterialSidedness.DOUBLE_SIDED)
+          }
+      SceneMesh.sphere(0.5f, mat)
+    }
+    mover =
+        Entity.create(
+            listOf(
+                Mesh(Uri.parse(uri), MeshCollision.LineTest),
+                Transform(Pose(Vector3(0f, -10f, 0f))),
+                Scale(Vector3(MOVER_D)),
+                Sphere(0.9f),
+                IsdkSphereCollider(0.9f),
+                Grabbable(true, GrabbableType.PIVOT_Y),
+            )
+        )
+    moverTag = quadEntity("mesh://tag/mover", TAG_W, TAG_H) { Textures.nameTag("握住移动太阳系", "Grab to move") }
+  }
+
+  /** 把手的颜色：淡蓝色、半透明，几条横纹像握把 */
+  private fun moverBitmap(): Bitmap {
+    val w = 64
+    val h = 32
+    val px = IntArray(w * h)
+    for (y in 0 until h) for (x in 0 until w) {
+      val band = if ((y / 4) % 2 == 0) 1f else 0.8f
+      px[y * w + x] = Color.argb(170, (110 * band).toInt(), (190 * band).toInt(), (255 * band).toInt())
+    }
+    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+  }
+
+  private fun setGrabEnabled(e: Entity, enabled: Boolean) {
+    if (grabEnabled[e.id] == enabled) return
+    grabEnabled[e.id] = enabled
+    e.setComponent(Grabbable(enabled, GrabbableType.PIVOT_Y))
+    if (!enabled) grabCounts.remove(e.id)
+  }
+
+  private fun isGrabbed(e: Entity): Boolean {
+    if ((grabCounts[e.id] ?: 0) > 0) return true
+    if (e.hasComponent<Grabbable>() && e.getComponent<Grabbable>().isGrabbed) return true
+    if (e.hasComponent<IsdkGrabbable>()) return e.getComponent<IsdkGrabbable>().grabState == IsdkGrabState.Grabbed
+    return false
+  }
+
+  /**
+   * 握住太阳正下方的把手，就能把整个太阳系往前、往后、往上、往下（也可以左右）挪；
+   * 松手后太阳系就留在那个距离和高度，之后跟随时也保持这个距离和高度。
+   */
+  private fun updateMover(head: Pose, dt: Float) {
+    val held = !hidden && activeBody == null && isGrabbed(mover)
+    if (held) {
+      val p = mover.getComponent<Transform>().transform.t
+      if (!moverHeld) moverOffset = center - p
+      var c = p + moverOffset
+      c = Vector3(c.x, c.y.coerceIn(0.3f, 2.0f), c.z)
+      center = c
+      interactTimer = INTERACT_HOLD
+      following = false
+    } else {
+      if (moverHeld) {
+        // 记住新的距离和高度
+        val flat = Vector3(center.x - head.t.x, 0f, center.z - head.t.z).length()
+        followDistance = flat.coerceIn(MIN_DISTANCE, MAX_DISTANCE)
+        heightOffset = center.y - max(0.45f, head.t.y * WAIST_RATIO)
+        Log.i(TAG, "Solar system moved: distance=$followDistance heightOffset=$heightOffset")
+      }
+      mover.setComponent(Transform(Pose(center + MOVER_OFFSET, Quaternion())))
+    }
+    moverHeld = held
+    setVisible(mover, !hidden)
+    setGrabEnabled(mover, !hidden && activeBody == null)
+    val showTag = !hidden && !held && isHoveredEntity(mover)
+    setVisible(moverTag, showTag)
+    if (showTag) {
+      val tp = center + MOVER_OFFSET + UP * -(MOVER_D / 2f + 0.04f)
+      moverTag.setComponent(Transform(Pose(tp, facing(tp, head))))
+    }
+  }
+
+  private fun isHoveredEntity(e: Entity): Boolean = hoverSince.containsKey(e.id)
 
   /** IsdkSphereCollider 的半径是相对于物体自身（会随 Scale 一起缩放）。 */
   private fun grabRadiusLocal(diameter: Float, id: String): Float {
@@ -432,7 +534,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     interactTimer = if (interacting) INTERACT_HOLD else max(0f, interactTimer - dt)
     timeScale = approach(timeScale, if (interactTimer > 0f) 0f else 1f, dt, 3f)
 
-    if (!bodies.any { it.held || it.hovered }) adjustDistance(head, dt) else pinchStart = null
+    if (!bodies.any { it.held || it.hovered } && !moverHeld) adjustDistance(head, dt) else pinchStart = null
+    updateMover(head, dt)
     updateFollow(head, dt)
 
     if (reminder.tick(dt)) applyReminderState()
@@ -513,7 +616,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   private fun updateFollow(head: Pose, dt: Float) {
     val fwd = RoomPlacement.flatForward(head)
-    val waistY = max(0.45f, head.t.y * WAIST_RATIO)
+    val waistY = (max(0.45f, head.t.y * WAIST_RATIO) + heightOffset).coerceIn(0.3f, 2.0f)
     val desired = Vector3(head.t.x + fwd.x * followDistance, waistY, head.t.z + fwd.z * followDistance)
     if (!placed) {
       center = desired
@@ -718,8 +821,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   }
 
   private fun updateBodies(head: Pose, dt: Float, frozen: Boolean) {
+    // 同一时间只能拿一颗星球：已经拿着的那颗优先，其余的暂时不能抓
+    val grabbedNow = if (moverHeld) emptyList() else bodies.filter { isHeld(it) }
+    val active = activeBody?.takeIf { it in grabbedNow } ?: grabbedNow.firstOrNull()
+    activeBody = active
+    for (b in bodies) setGrabEnabled(b.entity, !hidden && !moverHeld && (active == null || b === active))
     for (b in bodies) {
-      val heldNow = isHeld(b)
+      val heldNow = b === active
       b.hovered = isHovered(b)
       if (b.parent != null && !heldNow) updateMoonSpread(b, head, dt)
       if (!frozen) {
@@ -958,7 +1066,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (h) setVisible(b.inspect, false)
       b.ring?.let { setVisible(it, !h) }
       b.clouds?.let { setVisible(it, !h) }
-      b.entity.setComponent(Grabbable(!h, GrabbableType.PIVOT_Y))
+      setGrabEnabled(b.entity, !h)
     }
   }
 

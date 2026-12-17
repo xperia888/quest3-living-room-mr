@@ -99,8 +99,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     /** 移动太阳系的把手：直径、相对太阳系中心的位置（太阳正下方） */
     private const val MOVER_D = 0.05f
     private val MOVER_OFFSET = Vector3(0f, -0.17f, 0f)
-    /** 地球拿在手里时，月球放大的倍数 */
-    private const val MOON_WITH_EARTH_SCALE = 2f
     private const val EARTH_GRAB_RADIUS = 0.04f
 
     private const val TAG_W = 0.16f
@@ -177,6 +175,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var parent: Body? = null
     /** 0..1：手靠近地球时月球"让开"的程度 */
     var spread = 0f
+    /** 双手拉伸后的放大倍数（相对抓起时的大小） */
+    var zoom = 1f
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -691,8 +691,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
               false
             }
     b.spread = approach(b.spread, if (near) 1f else 0f, dt, 3f)
-    // 地球拿在手里时，月球也转到地球旁边（不躲在后面）
-    val steer = if (earth.held) 1f else b.spread
+    val steer = b.spread
     if (steer <= 0.001f) return
     // 目标角度：地球的正左或正右（看月球现在在哪一边）
     val view = Vector3(earth.pos.x - head.t.x, 0f, earth.pos.z - head.t.z)
@@ -709,9 +708,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private fun orbitTarget(b: Body): Vector3 {
     if (b.body.isSun) return center
     b.parent?.let { p ->
-      // 月球绕地球转（轨道面相对黄道倾斜约 5°），跟着地球走；地球被拿起时绕着手里的地球转
-      val c = if (p.held) p.pos else orbitTarget(p)
-      val r = b.layout.orbitRadius * (if (p.held) 3f else 1f + 1.3f * b.spread)
+      // 月球绕地球转（轨道面相对黄道倾斜约 5°），留在地球的轨道位置上；地球被拿起时月球不跟着走
+      val c = orbitTarget(p)
+      val r = b.layout.orbitRadius * (1f + 1.3f * b.spread)
       return Vector3(c.x + cos(b.angle) * r, c.y + sin(b.angle) * r * 0.09f, c.z - sin(b.angle) * r)
     }
     val r = b.layout.orbitRadius
@@ -750,6 +749,53 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   /** 手在世界坐标里的位置 */
   private fun handPos(e: Entity): Vector3 = getAbsoluteTransform(e).t
 
+  /** 双手拉伸开始时：两手距离、当时的放大倍数 */
+  private var stretchStart: Pair<Float, Float>? = null
+
+  /**
+   * 双手拉伸：一只手拿着星球，另一只手在星球附近也捏住（或也抓住星球），
+   * 两手拉开 = 放大，靠拢 = 缩小（0.5～3 倍），松开另一只手就停在当前大小。
+   */
+  private fun updateStretch(b: Body, holding: Entity?) {
+    val hands = handEntities()
+    val other = hands.firstOrNull { holding == null || it.id != holding.id }
+    if (holding == null || other == null) {
+      stretchStart = null
+      return
+    }
+    val pinching =
+        try {
+          if (!other.hasComponent<Controller>()) false
+          else {
+            val c = other.getComponent<Controller>()
+            c.isActive && (c.buttonState and (ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR)) != 0
+          }
+        } catch (t: Throwable) {
+          false
+        }
+    val twoHandGrab = (grabCounts[b.entity.id] ?: 0) >= 2
+    val dist =
+        try {
+          handPos(holding).distanceTo(handPos(other))
+        } catch (t: Throwable) {
+          stretchStart = null
+          return
+        }
+    val otherNear =
+        try {
+          handPos(other).distanceTo(b.pos) < b.diameter / 2f + 0.15f
+        } catch (t: Throwable) {
+          false
+        }
+    val active = twoHandGrab || (pinching && (otherNear || stretchStart != null))
+    if (!active || dist < 0.02f) {
+      stretchStart = null
+      return
+    }
+    val start = stretchStart ?: Pair(dist, b.zoom).also { stretchStart = it }
+    b.zoom = (start.second * dist / start.first).coerceIn(0.5f, 3f)
+  }
+
   /** 上一帧"空着的手"的位置，用来算拨动的速度 */
   private var lastFreeHand: Vector3? = null
 
@@ -766,10 +812,10 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val fwd = (b.pos - head.t).let { if (it.length() < 1e-3f) RoomPlacement.flatForward(head) else it.normalize() }
     val right = UP.cross(fwd).let { if (it.length() < 1e-3f) Vector3(1f, 0f, 0f) else it.normalize() }
 
-    // 手势拨动
+    // 手势拨动（双手拉伸缩放时不拨动）
     val free = handEntities().firstOrNull { it != holdingHand && (holdingHand == null || it.id != holdingHand.id) }
     var swiped = false
-    if (free != null) {
+    if (free != null && stretchStart == null) {
       val p = handPos(free)
       val prev = lastFreeHand
       val reach = b.diameter / 2f + 0.15f
@@ -848,6 +894,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       if (heldNow) {
         if (!b.held) {
           onGrabStart(b)
+          b.zoom = 1f
+          stretchStart = null
           b.inspectRot = orbitRot
           yawVel = 0f
           pitchVel = 0f
@@ -867,7 +915,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
                   if (len > 0.55f) head.t + v * (0.55f / len) else handle
                 }
         b.popT = min(1f, b.popT + dt / POP_SECONDS)
-        b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT))
+        updateStretch(b, holding)
+        b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT)) * b.zoom
         // 放大版星球浮在手指正上方；从远处抓时快速飞过来
         var target = anchor + UP * (b.diameter / 2f + 0.04f)
         // 不要贴脸：星球表面离眼睛至少 VIEW_GAP 米，太近就沿视线往外推
@@ -906,9 +955,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             } else {
               target
             }
-        // 地球被拿在手里时，月球也跟着放大一些，绕着手里的地球转，用另一只手就能捏住
-        val withEarth = if (b.parent?.held == true) MOON_WITH_EARTH_SCALE else 1f
-        val want = b.layout.diameter * withEarth * (if (b.hovered) 1.2f else 1f)
+        val want = b.layout.diameter * (if (b.hovered) 1.2f else 1f)
         b.diameter = approach(b.diameter, want, dt, 6f)
         b.entity.setComponent(Transform(Pose(b.pos, rot)))
         b.entity.setComponent(Scale(Vector3(b.diameter)))

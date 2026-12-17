@@ -119,13 +119,13 @@ object DinoCatalog {
                   "One of the strongest bites of any land animal ever.",
                   "Its short arms were only about 1 m long, but very strong.",
               ),
-          walkSpeed = 1.3f,
+          walkSpeed = 1.1f,
           roars = listOf(DinoCall("rex_roar1.wav"), DinoCall("rex_roar2.wav")),
           murmurs = listOf(DinoCall("rex_huff1.wav", volume = 0.7f), DinoCall("rex_growl1.wav", volume = 0.6f)),
           heavySteps = true,
           stepsPerMeter = 0.55f,
           color = 0xFF8A4B22.toInt(),
-          strideSpeed = 1.304f,
+          strideSpeed = 0.76f,
       )
 
   val TRICERATOPS =

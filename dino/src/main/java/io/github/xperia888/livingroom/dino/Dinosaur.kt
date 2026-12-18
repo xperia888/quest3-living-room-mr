@@ -71,6 +71,8 @@ class Dinosaur(
     HAPPY,
     WANDER,
     REACT,
+    /** 孩子对它招手：走到孩子面前 */
+    COME,
     LEAVE,
     GONE,
   }
@@ -302,6 +304,54 @@ class Dinosaur(
     roar()
   }
 
+  /**
+   * 孩子对着它招手：陆地上的走到孩子面前（鼻子离孩子约 1.6 米），翼龙俯冲下来，水里的浮出水面叫一声。
+   * 返回 true = 它响应了。
+   */
+  fun beckon(user: Vector3): Boolean {
+    if (state == State.LEAVE || state == State.GONE || state == State.ENTER || state == State.CHARGE || state == State.COME) return false
+    if (species.flyer) {
+      if (area != null) swoopTimer = 0f
+      roar()
+      return true
+    }
+    if (species.swimmer) {
+      surfaceT = max(2.2f, roarClip * 1.5f)
+      roar()
+      return true
+    }
+    val uf = Vector3(user.x, room.floorY, user.z)
+    val toMe = room.flat(pos - uf)
+    val nose = if (species.baby) 0.8f else if (length < 3f) 1.0f else 1.6f
+    var spot = uf + toMe * (nose + front)
+    if (Vector3(spot.x - pos.x, 0f, spot.z - pos.z).length() < 0.5f) {
+      // 已经在面前了：转过来看着孩子哼一声
+      faceTarget = uf
+      species.murmurs.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
+      return true
+    }
+    val a = area
+    if (a != null) {
+      if (wet(a, spot, halfWidth + 0.3f) || !dryPath(a, pos, spot)) return false
+    } else {
+      var tries = 0
+      while (!room.isFree(spot.x, spot.z, halfWidth * 0.6f, checkRoom = false) && tries < 12) {
+        spot = spot + toMe * 0.25f
+        tries++
+      }
+    }
+    wild = false
+    path.clear()
+    path.add(spot)
+    faceTarget = uf
+    state = State.COME
+    stateTimer = 25f
+    eatTimer = 0f
+    play(species.animWalk)
+    species.murmurs.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
+    return true
+  }
+
   /** 让它离开（换恐龙或关闭时） */
   fun leave() {
     if (state == State.LEAVE || state == State.GONE) return
@@ -399,6 +449,19 @@ class Dinosaur(
           faceTarget = Vector3(user.x, room.floorY, user.z)
           play(species.animRoar)
           roar()
+        }
+      }
+      State.COME -> {
+        if (walkPath(dt, species.walkSpeed * 1.3f * ratio.coerceAtLeast(0.35f)) || stateTimer < 0f) {
+          path.clear()
+          homeSpot = pos
+          // 走到了：看着孩子叫一声（远古世界里叫完之后继续自由活动）
+          state = State.REACT
+          faceTarget = uf
+          stateTimer = max(2.2f, roarClip * 1.6f)
+          play(species.animRoar)
+          roar()
+          userStill = 0f
         }
       }
       State.ARRIVE_ROAR,

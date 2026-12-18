@@ -147,8 +147,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     BREAK("休息一下吧！眨眨眼睛，看看远处的东西 20 秒。", "Time for a break! Blink and look at something far away for 20 seconds."),
     OVER("今天的恐龙博物馆就逛到这里啦！摘下头显，休息一下眼睛吧。", "That's all for today! Take off the headset and rest your eyes."),
     WORLD(
-        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞，湖里和河里还有沧龙在游。用手碰展台上的小模型，还能再叫来一只。",
-        "Welcome to 100 million years ago! Look around – dinosaurs are roaming, pterosaurs are flying and sea reptiles swim in the lake. Touch a model to call one more.",
+        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞，湖里和河里还有沧龙在游。看着一只恐龙招招手，它会走过来。用手碰展台上的小模型，还能再叫来一只。",
+        "Welcome to 100 million years ago! Look around – dinosaurs are roaming, pterosaurs are flying and sea reptiles swim in the lake. Wave at a dinosaur and it will come to you. Touch a model to call one more.",
     ),
     CAREFUL("小心！前面有真实的墙或家具，先切回客厅画面。往房间中间走一走就能回到远古世界。", "Careful! A real wall or furniture is near. Step back to the middle of the room to return."),
   }
@@ -331,6 +331,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val touchReady = elapsed > 2f && (roomSettled || elapsed > 8f)
     if (!frozen && !shelfHidden && touchReady) handleTouches(head, hands)
 
+    if (!frozen) detectWave(head, hands, dt)
     for (d in dinos.toList()) d.tick(dt, head.t, frozen)
     dinos.removeAll { it.state == Dinosaur.State.GONE }
     summoned.removeAll { it.state == Dinosaur.State.GONE }
@@ -347,6 +348,94 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   }
 
   private var debugTimer = 1f
+
+  // ------------------------------------------------------------------ 招手
+
+  /** 每只手：手在左右方向上的位置、上一次往哪边动、动的起点、最近几次换方向的时间 */
+  private class WaveTrack {
+    var lastX = Float.NaN
+    var dir = 0
+    var extreme = 0f
+    var peak = 0f
+    val flips = ArrayDeque<Float>()
+  }
+
+  private val waveTracks = listOf(WaveTrack(), WaveTrack())
+  private var waveCooldown = 0f
+
+  /**
+   * 招手：手举到大约肩膀以上、离开身体，左右来回摆 3 次（每次至少 6 厘米，1.6 秒内）。
+   * 招手时看着哪只恐龙（视线方向 30° 以内最近的那只），那只就走过来。
+   */
+  private fun detectWave(head: Pose, hands: List<Vector3>, dt: Float) {
+    waveCooldown = max(0f, waveCooldown - dt)
+    val fwd = room.flat(head.forward())
+    val right = Vector3(fwd.z, 0f, -fwd.x)
+    for ((i, h) in hands.withIndex()) {
+      if (i >= waveTracks.size) break
+      val t = waveTracks[i]
+      val raised = h.y > head.t.y - 0.30f && Vector3(h.x - head.t.x, 0f, h.z - head.t.z).length() > 0.12f
+      if (!raised) {
+        t.lastX = Float.NaN
+        t.dir = 0
+        t.flips.clear()
+        continue
+      }
+      val x = (h - head.t).dot(right)
+      if (t.lastX.isNaN()) {
+        t.lastX = x
+        t.extreme = x
+        continue
+      }
+      t.lastX = x
+      if (t.dir == 0) {
+        // 还没定方向：离起点超过 2 厘米再定
+        if (abs(x - t.extreme) > 0.02f) {
+          t.dir = if (x > t.extreme) 1 else -1
+          t.peak = x
+        }
+      } else if ((x - t.peak) * t.dir > 0f) {
+        t.peak = x
+      } else if ((t.peak - x) * t.dir > 0.02f) {
+        // 往回摆了 2 厘米以上 = 换方向；这一下（上一个拐点到这个拐点）摆得够大才算一次
+        if (abs(t.peak - t.extreme) >= 0.06f) t.flips.addLast(elapsed)
+        t.extreme = t.peak
+        t.dir = -t.dir
+        t.peak = x
+      }
+      while (t.flips.isNotEmpty() && elapsed - t.flips.first() > 1.6f) t.flips.removeFirst()
+      if (t.flips.size >= 3 && waveCooldown <= 0f) {
+        t.flips.clear()
+        waveCooldown = 3f
+        onWave(head, fwd)
+      }
+    }
+  }
+
+  private fun onWave(head: Pose, fwd: Vector3) {
+    var best: Dinosaur? = null
+    var bestScore = Float.MAX_VALUE
+    for (d in dinos) {
+      if (d.state == Dinosaur.State.GONE || d.state == Dinosaur.State.LEAVE) continue
+      val to = Vector3(d.pos.x - head.t.x, 0f, d.pos.z - head.t.z)
+      val dist = to.length()
+      if (dist < 0.3f || dist > 45f) continue
+      val cosA = to.dot(fwd) / dist
+      if (cosA < 0.866f) continue
+      // 越正对着视线、越近，越优先
+      val score = (1f - cosA) * 40f + dist * 0.05f
+      if (score < bestScore) {
+        bestScore = score
+        best = d
+      }
+    }
+    val d = best ?: return
+    Log.i(TAG, "wave -> ${d.species.id}")
+    if (d.beckon(head.t)) {
+      current = d
+      if (!shelfHidden) showCard(d.species)
+    }
+  }
 
   /** 每 5 秒打一行位置日志（adb logcat -s DinoMuseum），排查"看不到"之类的问题 */
   private fun debugLog(head: Pose, hands: List<Vector3>, dt: Float) {

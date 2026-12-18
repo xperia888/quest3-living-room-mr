@@ -180,6 +180,9 @@ function chunks(g) { const out = []; let cur = null, map = null;
       if (nv === undefined) { nv = cur.v(g.p.slice(v * 3, v * 3 + 3), g.n.slice(v * 3, v * 3 + 3), g.uv.slice(v * 2, v * 2 + 2)); map.set(v, nv); }
       cur.i.push(nv); } }
   return out; }
+// 和恐龙模型一样的结构：一个节点、一个网格，里面放多个 primitive
+const worldMesh = doc.createMesh('prehistoric');
+root.setMesh(worldMesh);
 for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['water', water, mWater]]) {
   chunks(g0).forEach((g, ci) => {
     const prim = doc.createPrimitive().setMaterial(mat)
@@ -188,7 +191,7 @@ for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, m
       .setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(new Float32Array(g.uv)).setBuffer(buf))
       .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(g.i)).setBuffer(buf));
     tris += g.i.length / 3;
-    root.addChild(doc.createNode(name + ci).setMesh(doc.createMesh(name + ci).addPrimitive(prim)));
+    worldMesh.addPrimitive(prim);
   });
 }
 await new NodeIO().write(OUT, doc); console.log(OUT, 'tris', tris, 'plant verts', plants.p.length / 3);

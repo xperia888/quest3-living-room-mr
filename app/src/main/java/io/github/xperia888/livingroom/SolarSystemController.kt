@@ -120,6 +120,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     private const val FLIP_TEXT_FACING = false
 
     private val UP = Vector3(0f, 1f, 0f)
+
+    /** 真实大小模式里太阳的直径（米） */
+    private const val TRUE_SUN_D = 0.6f
+    /** 真实距离模式：每 1 AU 多少米（海王星约 1.5 m） */
+    private const val DIST_SCALE = 0.05f
+    /** 彗星绕太阳一圈的秒数 */
+    private const val COMET_SECONDS = 45f
   }
 
   private enum class Msg(val zh: String, val en: String) {
@@ -146,6 +153,22 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     SYSTEM_PROXIMA(
         "这是比邻星，离太阳最近的恒星（4.2 光年）。它的行星 b 在宜居带里。行星表面是想象图。",
         "This is Proxima Centauri, the closest star to the Sun (4.2 light-years). Its planet b is in the habitable zone. Surfaces are artist's impressions.",
+    ),
+    TRUE_SIZE(
+        "真实大小：如果太阳像一个大健身球，地球只有一粒绿豆那么大！太阳里能装下 130 万个地球。",
+        "True sizes: if the Sun were a big exercise ball, Earth would be the size of a bean! 1.3 million Earths could fit inside the Sun.",
+    ),
+    TRUE_DISTANCE(
+        "真实距离：如果地球离太阳 5 厘米，海王星就在 1.5 米外！星球都放大了几千倍才看得见。",
+        "True distances: if Earth were 5 cm from the Sun, Neptune would be 1.5 m away! The planets are enlarged thousands of times so you can see them.",
+    ),
+    SCHEMATIC(
+        "回到示意图：大小和距离都缩小、压缩了，方便一起看。",
+        "Back to the overview: sizes and distances are squeezed so everything fits.",
+    ),
+    NO_VOICE(
+        "这台头显上没有找到这种语言的朗读语音，先看文字吧。可以在头显的设置里安装文字转语音。",
+        "No voice for this language was found on this headset, so please read the text. You can add text-to-speech in the headset settings.",
     ),
     SESSION_OVER(
         "今天的太空旅行结束啦！摘下头显，让眼睛休息一下吧。",
@@ -199,6 +222,10 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var locked = false
     /** 双手拉伸后的放大倍数（相对抓起时的大小） */
     var zoom = 1f
+    /** 表面贴图（站上星球、日月食演示要用） */
+    var bmp: Bitmap? = null
+    /** 拿起时朗读第几条小知识 */
+    var factIndex = 0
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -263,12 +290,493 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private var everGrabbed = false
   private var hidden = false
 
+  /** 被休息提醒收起来了（hidden 还包括：在看日月食演示、站在星球上） */
+  private var reminderHidden = false
+  private var lastHead = Pose(Vector3(0f, 1.2f, 0f))
+
+  // ---------------------------------------------------------------- 新功能：卫星、小行星带、彗星、时间、对比、日月食、语音、问答、站上星球、探测器
+
+  private val kit = SceneKit(activity)
+  private lateinit var satellites: Satellites
+  private lateinit var belt: AsteroidBelt
+  private lateinit var cometTail: CometTail
+  private lateinit var narrator: Narrator
+  private lateinit var quiz: QuizGame
+  private lateinit var eclipse: EclipseDemo
+  private lateinit var stand: StandOnPlanet
+  private lateinit var probe: ProbeMission
+  private val buttons = mutableListOf<ToolButton>()
+  private var voiceWarned = false
+
+  /** 时间快慢：1 = 正常，0 = 暂停 */
+  private val speeds = floatArrayOf(1f, 4f, 16f, 0.25f, 0f)
+  private var speedIndex = 0
+  private val userSpeed: Float
+    get() = speeds[speedIndex]
+  /** 地球已经绕太阳转了几圈（地球年） */
+  private var yearsElapsed = 0f
+
+  private enum class ScaleMode { SCHEMATIC, TRUE_SIZE, TRUE_DISTANCE }
+  private var scaleMode = ScaleMode.SCHEMATIC
+  /** 从对比模式回到示意图时，星球平滑飞回去的剩余时间 */
+  private var modeLerp = 0f
+  /** 真实大小模式：每个天体在一排里的位置（离太阳中心多远，米） */
+  private val rowOffset = HashMap<String, Float>()
+
+  private fun modeActive() = systemIndex == 0 && scaleMode != ScaleMode.SCHEMATIC
+
+  /** 彗星在对比模式里不显示 */
+  private fun bodyShown(b: Body): Boolean = !(b.body.id == "comet" && modeActive())
+
+  private fun speak(zh: String, en: String) {
+    narrator.speak(zh, en)
+  }
+
+  private fun createFeatures() {
+    satellites = Satellites(kit)
+    belt = AsteroidBelt(kit)
+    cometTail = CometTail(kit)
+    narrator = Narrator(activity)
+    quiz = QuizGame(activity, kit, ::speak)
+    eclipse =
+        EclipseDemo(
+            kit,
+            { solarBmp("sun") },
+            { solarBmp("earth") },
+            { solarBmp("moon") },
+            { dir -> setLight(dir) },
+            ::speak,
+        )
+    stand = StandOnPlanet(kit, ::speak)
+    probe = ProbeMission(kit, ::locate, ::speak)
+
+    // 工具按钮：排在把手两边。左边：问答、时间、对比、语言；右边（换星系之后）：日月食、探测器、站上去
+    buttons +=
+        ToolButton("quiz", Color.rgb(255, 196, 60), -0.09f, { solarOnly() && !stand.active }) { toggleQuiz() }
+    buttons += ToolButton("time", Color.rgb(120, 230, 160), -0.18f, { !stand.active }) { cycleSpeed() }
+    buttons += ToolButton("scale", Color.rgb(255, 140, 110), -0.27f, { solarOnly() }) { cycleScaleMode() }
+    buttons += ToolButton("voice", Color.rgb(200, 200, 210), -0.36f, { true }) { toggleVoice() }
+    buttons += ToolButton("eclipse", Color.rgb(250, 120, 70), 0.18f, { systemIndex == 0 && solarReady && !stand.active }) { toggleEclipse() }
+    buttons += ToolButton("probe", Color.rgb(140, 200, 255), 0.27f, { solarOnly() && scaleMode == ScaleMode.SCHEMATIC }) { startProbe() }
+    buttons += ToolButton("stand", Color.rgb(230, 170, 255), 0.36f, { systemIndex == 0 && solarReady && !eclipse.active }) { toggleStand() }
+    refreshButtonLabels()
+  }
+
+  /** 只在太阳系、而且不在日月食演示、不站在星球上时可用 */
+  private fun solarOnly(): Boolean = systemIndex == 0 && solarReady && !eclipse.active && stand.standingOn == null
+
+  private fun solarBody(id: String): Body? = systems.getOrNull(0)?.firstOrNull { it.body.id == id }
+
+  private fun solarBmp(id: String): Bitmap =
+      solarBody(id)?.bmp ?: Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+
+  private fun locate(id: String): Pair<Vector3, Float>? {
+    if (id == "out") {
+      val dir = Vector3(center.x - lastHead.t.x, 0f, center.z - lastHead.t.z).let { if (it.length() < 1e-3f) Vector3(0f, 0f, -1f) else it.normalize() }
+      return center + dir * (layout.outerExtent + 0.25f) to 0.02f
+    }
+    val b = bodies.firstOrNull { it.body.id == id } ?: return null
+    return b.pos to b.diameter
+  }
+
+  private var lightDir: Vector3? = null
+  private val defaultLight = Vector3(-1f, -3f, 2f).normalize()
+
+  /** 改场景灯光照过来的方向（null = 恢复默认） */
+  private fun setLight(dir: Vector3?) {
+    val d = dir?.normalize() ?: defaultLight
+    lightDir?.let { if (it.dot(d) > 0.9998f) return }
+    lightDir = d
+    try {
+      activity.scene.setLightingEnvironment(
+          ambientColor = Vector3(0.55f),
+          sunColor = Vector3(2.2f, 2.1f, 2.0f),
+          sunDirection = d,
+          environmentIntensity = 0.3f,
+      )
+    } catch (t: Throwable) {
+      Log.w(TAG, "setLightingEnvironment failed", t)
+    }
+  }
+
+  private fun toggleQuiz() {
+    if (!quiz.active) probe.stop()
+    quiz.toggle(cometAvailable = scaleMode == ScaleMode.SCHEMATIC)
+    if (quiz.active && scaleMode != ScaleMode.SCHEMATIC) setScaleMode(ScaleMode.SCHEMATIC)
+    if (currentMsg == Msg.HINT) hideMessage()
+    refreshButtonLabels()
+  }
+
+  private fun cycleSpeed() {
+    speedIndex = (speedIndex + 1) % speeds.size
+    val (zh, en) =
+        when (userSpeed) {
+          0f -> "时间暂停了。" to "Time is paused."
+          0.25f -> "慢放：时间变慢 4 倍。" to "Slow motion: time runs 4 times slower."
+          1f -> "时间恢复正常。地球绕太阳一圈 = 一年。" to "Normal time. One trip of Earth around the Sun is one year."
+          else -> "快进 ${userSpeed.toInt()} 倍！看，水星转得最快，海王星最慢。" to "Fast forward ${userSpeed.toInt()}×! Look, Mercury is fastest and Neptune is slowest."
+        }
+    speak(zh, en)
+    refreshButtonLabels()
+  }
+
+  private fun cycleScaleMode() {
+    setScaleMode(
+        when (scaleMode) {
+          ScaleMode.SCHEMATIC -> ScaleMode.TRUE_SIZE
+          ScaleMode.TRUE_SIZE -> ScaleMode.TRUE_DISTANCE
+          ScaleMode.TRUE_DISTANCE -> ScaleMode.SCHEMATIC
+        }
+    )
+  }
+
+  private fun setScaleMode(m: ScaleMode) {
+    if (m == scaleMode) return
+    scaleMode = m
+    modeLerp = 2.5f
+    if (m != ScaleMode.SCHEMATIC) {
+      quiz.stop()
+      probe.stop()
+    }
+    if (m == ScaleMode.TRUE_SIZE) computeRow()
+    rebuildOrbits()
+    // 碰撞球跟着新的大小调整：真实大小时地球只有几毫米，也要能抓到
+    for (b in systems.getOrNull(0) ?: emptyList()) {
+      val d = modeDiameter(b)
+      val r = if (m == ScaleMode.SCHEMATIC) grabRadiusLocal(d, b.body.id) else max(0.55f, 0.018f / d)
+      b.entity.setComponent(Sphere(r))
+      b.entity.setComponent(IsdkSphereCollider(r))
+    }
+    val msg =
+        when (m) {
+          ScaleMode.TRUE_SIZE -> Msg.TRUE_SIZE
+          ScaleMode.TRUE_DISTANCE -> Msg.TRUE_DISTANCE
+          ScaleMode.SCHEMATIC -> Msg.SCHEMATIC
+        }
+    showMessage(msg, 12f)
+    speak(msg.zh, msg.en)
+    refreshButtonLabels()
+  }
+
+  private fun toggleVoice() {
+    val l = narrator.toggle()
+    refreshButtonLabels()
+    if (narrator.isReady()) {
+      if (l == Narrator.Lang.ZH) speak("现在用中文讲解。", "") else speak("", "Now speaking English.")
+    } else {
+      showMessage(Msg.NO_VOICE, 8f)
+    }
+  }
+
+  private fun toggleEclipse() {
+    if (eclipse.active) {
+      eclipse.stop()
+      setLight(null)
+    } else {
+      quiz.stop()
+      probe.stop()
+      stand.exit()
+      setScaleMode(ScaleMode.SCHEMATIC)
+      hideMessage()
+      eclipse.start()
+    }
+    refreshButtonLabels()
+  }
+
+  private fun startProbe() {
+    quiz.stop()
+    if (currentMsg == Msg.HINT) hideMessage()
+    probe.startNext()
+  }
+
+  private fun toggleStand() {
+    if (stand.toggle()) {
+      quiz.stop()
+      probe.stop()
+      setScaleMode(ScaleMode.SCHEMATIC)
+      hideMessage()
+    }
+    refreshButtonLabels()
+  }
+
+  private var timeLabelKey = ""
+
+  private fun refreshButtonLabels() {
+    for (b in buttons) {
+      val (zh, en) =
+          when (b.key) {
+            "quiz" -> if (quiz.active) "结束问答" to "Stop quiz" else "问答闯关" to "Quiz"
+            "time" -> {
+              val sp = when (userSpeed) { 0f -> "暂停"; 0.25f -> "慢放 ×¼"; else -> "×${userSpeed.toInt()}" }
+              val spEn = when (userSpeed) { 0f -> "Paused"; 0.25f -> "Slow ×¼"; else -> "×${userSpeed.toInt()}" }
+              "时间 $sp" to "$spEn · Year ${yearsElapsed.toInt() + 1}"
+            }
+            "scale" ->
+                when (scaleMode) {
+                  ScaleMode.SCHEMATIC -> "大小对比" to "Real sizes"
+                  ScaleMode.TRUE_SIZE -> "距离对比" to "Real distances"
+                  ScaleMode.TRUE_DISTANCE -> "回示意图" to "Overview"
+                }
+            "voice" -> if (narrator.lang == Narrator.Lang.ZH) "中文讲解" to "Tap for English" else "English" to "点我换中文"
+            "eclipse" -> if (eclipse.active) "结束演示" to "Stop demo" else "日食月食" to "Eclipses"
+            "probe" -> "探测器" to "Space probe"
+            "stand" -> if (stand.active) "回到太空" to "Back to space" else "站上星球" to "Stand on it"
+            else -> "" to ""
+          }
+      b.label.tag(zh, en)
+    }
+    timeLabelKey = "$speedIndex/${yearsElapsed.toInt()}"
+  }
+
+  /** 把手两边的一个小球按钮：捏一下（或握一下）就触发 */
+  private inner class ToolButton(
+      val key: String,
+      color: Int,
+      val slot: Float,
+      val usable: () -> Boolean,
+      val onPress: () -> Unit,
+  ) {
+    val entity: Entity
+    val label = kit.TextBoard("btn/$key", 0.10f, 0.03125f)
+    var wasHeld = false
+
+    init {
+      val uri = "mesh://btn/$key"
+      activity.registerMeshCreator(uri) { _: Entity ->
+        SceneMesh.sphere(0.5f, kit.unlitMaterial(SceneTexture(buttonBitmap(color))))
+      }
+      entity =
+          Entity.create(
+              listOf(
+                  Mesh(Uri.parse(uri), MeshCollision.LineTest),
+                  Transform(Pose(Vector3(0f, -10f, 0f))),
+                  Scale(Vector3(MOVER_D * 0.9f)),
+                  Sphere(0.9f),
+                  IsdkSphereCollider(0.9f),
+                  Grabbable(true, GrabbableType.PIVOT_Y),
+              )
+          )
+    }
+  }
+
+  private fun buttonBitmap(color: Int): Bitmap {
+    val w = 64
+    val h = 32
+    val px = IntArray(w * h)
+    for (y in 0 until h) for (x in 0 until w) {
+      val k = 0.75f + 0.25f * kotlin.math.sin(y / 32f * PI.toFloat())
+      px[y * w + x] = Color.argb(200, (Color.red(color) * k).toInt(), (Color.green(color) * k).toInt(), (Color.blue(color) * k).toInt())
+    }
+    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+  }
+
+  private fun updateButtons(head: Pose) {
+    val view = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
+    val right = if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
+    for (b in buttons) {
+      val show = !reminderHidden && b.usable() && !warp.active
+      val canUse = show && activeBody == null && !moverHeld
+      val held = canUse && isGrabbed(b.entity)
+      if (held && !b.wasHeld) {
+        Log.i(TAG, "Button ${b.key}")
+        b.onPress()
+      }
+      b.wasHeld = held
+      val pos = center + MOVER_OFFSET + right * b.slot
+      if (!held) b.entity.setComponent(Transform(Pose(pos, Quaternion())))
+      setVisible(b.entity, show)
+      setGrabEnabled(b.entity, canUse)
+      kit.setVisible(b.label.entity, show)
+      if (show) {
+        val lp = pos + UP * -(MOVER_D / 2f + 0.025f)
+        kit.place(b.label.entity, lp, facing(lp, head))
+      }
+    }
+    if (timeLabelKey != "$speedIndex/${yearsElapsed.toInt()}") refreshButtonLabels()
+  }
+
+  // ------------------------------------------------ 对比模式的位置和大小
+
+  private fun trueSizeD(b: CelestialBody): Float = TRUE_SUN_D * b.radiusKm / SolarSystemCatalog.SUN.radiusKm
+
+  /** 真实大小：太阳在左边，行星按顺序排在右边一排（月球紧跟地球） */
+  private fun computeRow() {
+    rowOffset.clear()
+    val order = listOf("mercury", "venus", "earth", "moon", "mars", "jupiter", "saturn", "uranus", "neptune", "pluto")
+    var x = TRUE_SUN_D / 2f + 0.04f
+    var prevExt = 0f
+    for (id in order) {
+      val cb = solarBody(id)?.body ?: continue
+      val ext = max(0.004f, extentOf(cb, trueSizeD(cb)))
+      x += prevExt + ext + if (prevExt == 0f) 0f else 0.03f
+      rowOffset[id] = x
+      prevExt = ext
+    }
+  }
+
+  private fun viewRight(): Vector3 {
+    val view = Vector3(center.x - lastHead.t.x, 0f, center.z - lastHead.t.z)
+    return if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
+  }
+
+  /** 对比模式下天体该在的位置；不在对比模式返回 null */
+  private fun modeTarget(b: Body): Vector3? {
+    if (!modeActive()) return null
+    return when (scaleMode) {
+      ScaleMode.TRUE_SIZE -> {
+        val sunPos = center - viewRight() * 0.25f
+        if (b.body.isSun) sunPos else sunPos + viewRight() * (rowOffset[b.body.id] ?: 0f)
+      }
+      ScaleMode.TRUE_DISTANCE -> {
+        if (b.body.isSun) return center
+        if (b.parent != null) {
+          val e = orbitTargetForMode(b.parent!!)
+          return Vector3(e.x + cos(b.angle) * 0.012f, e.y, e.z - sin(b.angle) * 0.012f)
+        }
+        orbitTargetForMode(b)
+      }
+      else -> null
+    }
+  }
+
+  private fun orbitTargetForMode(b: Body): Vector3 {
+    val r = b.body.orbitAu * DIST_SCALE
+    return Vector3(center.x + cos(b.angle) * r, center.y, center.z - sin(b.angle) * r)
+  }
+
+  private fun modeDiameter(b: Body): Float {
+    if (!modeActive()) return b.layout.diameter
+    return when (scaleMode) {
+      ScaleMode.TRUE_SIZE -> max(0.0012f, trueSizeD(b.body))
+      ScaleMode.TRUE_DISTANCE -> if (b.body.isSun) 0.02f else 0.006f + 0.012f * kotlin.math.sqrt(b.body.radiusKm / SolarSystemCatalog.LARGEST_PLANET_RADIUS_KM)
+      else -> b.layout.diameter
+    }
+  }
+
+  // ------------------------------------------------ 彗星轨道
+
+  private fun cometLayout(): PlanetLayout =
+      PlanetLayout(
+          body = SolarSystemCatalog.COMET,
+          diameter = 0.022f,
+          inspectDiameter = 0.13f,
+          orbitRadius = 0f,
+          orbitSeconds = COMET_SECONDS,
+          spinSeconds = 12f,
+          startAngle = 2.8f,
+      )
+
+  /** 彗星轨道：很扁的椭圆，太阳在一个焦点上；近日点贴着太阳，远日点在冥王星外面 */
+  private fun cometOrbit(): Triple<Float, Float, Float> {
+    val l = systemLayouts.getOrNull(0) ?: layout
+    val q = l.sun.diameter / 2f + 0.07f
+    val big = l.outerExtent + 0.06f
+    val a = (q + big) / 2f
+    val e = (big - q) / (big + q)
+    return Triple(a, e, q)
+  }
+
+  private fun cometRadius(theta: Float): Float {
+    val (a, e, _) = cometOrbit()
+    return a * (1f - e * e) / (1f + e * cos(theta))
+  }
+
+  /** 开普勒第二定律：离太阳近时飞得快，远时飞得慢 */
+  private fun cometRate(theta: Float): Float {
+    val (a, e, _) = cometOrbit()
+    val r = cometRadius(theta)
+    return 2f * PI.toFloat() * a * a * kotlin.math.sqrt(1f - e * e) / (COMET_SECONDS * r * r)
+  }
+
+  private fun cometPos(theta: Float): Vector3 {
+    val r = cometRadius(theta)
+    val x = r * cos(theta)
+    val z = r * sin(theta)
+    val inc = 0.3f // 轨道面倾斜约 17°
+    val w = 0.9f // 近日点方向
+    val lx = x
+    val ly = z * sin(inc)
+    val lz = z * cos(inc)
+    return Vector3(center.x + lx * cos(w) - lz * sin(w), center.y + ly, center.z - (lx * sin(w) + lz * cos(w)))
+  }
+
+  private var cometPrev = Vector3(0f)
+
+  private fun updateFeatures(head: Pose, dt: Float) {
+    val visible = !reminderHidden
+    // 卫星：拿起木星或土星时展开
+    val held = activeBody?.takeIf { it.held }
+    satellites.tick(dt, if (hidden) null else held?.body?.id, held?.pos ?: center, held?.diameter ?: 0.1f, held?.curRot ?: Quaternion(), head, userSpeed)
+
+    // 小行星带
+    val beltOn = systemIndex == 0 && !hidden && !modeActive() && solarReady
+    val l0 = systemLayouts[0]
+    val mars = l0.planets.first { it.body.id == "mars" }
+    val jup = l0.planets.first { it.body.id == "jupiter" }
+    val inner = mars.orbitRadius + mars.diameter / 2f + 0.015f
+    val outer = max(inner + 0.03f, jup.orbitRadius - jup.diameter / 2f - 0.015f)
+    belt.tick(dt, center, inner, outer, appear, beltOn, timeScale * userSpeed)
+
+    // 彗星的尾巴
+    val comet = bodies.firstOrNull { it.body.id == "comet" }
+    if (comet != null) {
+      val shown = !hidden && bodyShown(comet) && appear > 0.05f
+      val vel = comet.pos - cometPrev
+      cometPrev = comet.pos
+      val r = comet.pos.distanceTo(sun.pos)
+      val (_, _, q) = cometOrbit()
+      val act = ((0.6f - r) / (0.6f - q)).coerceIn(0f, 1f)
+      cometTail.tick(comet.pos, sun.pos, vel, comet.diameter, act, if (comet.held) 1f else appear, head, shown)
+    } else {
+      cometTail.tick(center, center, Vector3(0f), 0f, 0f, 1f, head, false)
+    }
+
+    quiz.tick(dt, center, head, visible && !hidden)
+    probe.tick(dt, center, head, visible && !hidden)
+    eclipse.tick(dt, center, head, eclipse.active && isGrabbed(eclipse.moon), userSpeed, visible)
+    stand.tick(dt, head, elapsed)
+    if (stand.selecting || stand.standingOn != null) refreshStandLabel()
+  }
+
+  private var standLabelState = false
+
+  private fun refreshStandLabel() {
+    if (standLabelState != stand.active) {
+      standLabelState = stand.active
+      refreshButtonLabels()
+    }
+  }
+
+  /** 拿起星球时：问答 / 站上星球优先处理；否则朗读名字和一条小知识 */
+  private fun onPickFeature(b: Body): Boolean {
+    if (stand.selecting) {
+      val bmp = b.bmp
+      if (bmp != null && stand.enter(b.body.id, b.body.nameZh, b.body.nameEn, bmp, lastHead)) {
+        refreshButtonLabels()
+        return true
+      }
+      return true
+    }
+    if (quiz.onPick(b.body.id, b.body.nameZh, b.body.nameEn, b.pos)) return true
+    val facts = b.body.facts
+    if (facts.isNotEmpty()) {
+      val f = facts[b.factIndex % facts.size]
+      b.factIndex++
+      speak("${b.body.nameZh}。${f.zh}", "${b.body.nameEn}. ${f.en}")
+      if (!narrator.isReady() && !voiceWarned && elapsed > 5f) {
+        voiceWarned = true
+        Log.w(TAG, "No TTS voice for ${narrator.lang}")
+      }
+    }
+    return false
+  }
+
   // ---------------------------------------------------------------- 创建
 
   fun create() {
     val t0 = SystemClock.elapsedRealtime()
     // 太阳系的贴图、流动纹理、光晕、名字牌全部在后台多线程并行准备（以前都在主线程一个个算，打开很慢）
-    val solarBodies = listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON
+    val solarBodies = listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON + SolarSystemCatalog.COMET
     val solarPreps = solarBodies.mapIndexed { i, b -> prepPool.submit(Callable { prepare(b, i + 1) }) }
     // 其他星系排在后面慢慢准备，启动后再悄悄建好
     val tl = Trappist.layout()
@@ -285,7 +793,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     for ((list, _) in exoDefs) systemPreps += list.mapIndexed { i, b -> prepPool.submit(Callable { prepare(b, 100 + i) }) }
 
     // 不再等所有贴图都准备好：太阳先出现，行星准备好一颗就放一颗（见 buildSolarProgress）
-    solarLayouts = listOf(layout.sun) + layout.planets + moonLayout()
+    solarLayouts = listOf(layout.sun) + layout.planets + moonLayout() + cometLayout()
     systems += listOf(null, null, null, null)
 
     note =
@@ -302,6 +810,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     sunActivity = SunActivity(activity).also { it.create() }
     warp = WarpEffect(activity).also { it.create() }
     createMover()
+    createFeatures()
     Log.i(TAG, "startup: create() took ${SystemClock.elapsedRealtime() - t0} ms")
   }
 
@@ -417,6 +926,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val body = Body(layouts[i])
       val bmp = pr.bmp
       body.swatch = pr.swatch
+      body.bmp = bmp
       body.flow = pr.flow
       val surfaceUri = "mesh://body/${b.id}"
       activity.registerMeshCreator(surfaceUri) { _: Entity ->
@@ -513,7 +1023,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   /** 换到下一个星系：太阳系 → TRAPPIST-1 → 开普勒-90 → 比邻星 → 太阳系。 */
   private fun switchSystem() {
+    if (scaleMode != ScaleMode.SCHEMATIC) setScaleMode(ScaleMode.SCHEMATIC)
     deactivate(bodies)
+    modeLerp = 0f
+    quiz.stop()
+    probe.stop()
+    stand.exit()
     systemIndex = (systemIndex + 1) % systems.size
     bodies.clear()
     bodies.addAll(ensureSystem(systemIndex))
@@ -526,6 +1041,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.pos = orbitTarget(b)
     }
     rebuildOrbits()
+    refreshButtonLabels()
     pendingSystemMsg =
         when (systemIndex) {
           0 -> Msg.SYSTEM_SOLAR
@@ -743,8 +1259,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private fun rebuildOrbits() {
     orbitVersion++
     val uri = "mesh://orbits/$orbitVersion"
-    val radii = layout.planets.map { it.orbitRadius }
-    val half = max(layout.radius, layout.outerExtent + 0.02f)
+    val trueDist = systemIndex == 0 && scaleMode == ScaleMode.TRUE_DISTANCE
+    val radii = if (trueDist) layout.planets.map { it.body.orbitAu * DIST_SCALE } else layout.planets.map { it.orbitRadius }
+    val half = if (trueDist) radii.max() + 0.05f else max(layout.radius, layout.outerExtent + 0.02f)
     activity.registerMeshCreator(uri) { _: Entity ->
       SceneMesh.quad(Vector3(-half, -half, 0f), Vector3(half, half, 0f), quadMaterial(Textures.orbitLines(radii, half)))
     }
@@ -799,6 +1316,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val head = activity.scene.getViewerPose()
     val headReady = head.t.y > 0.3f || elapsed > 3f
     if (!headReady) return
+    lastHead = head
+    // 看日月食演示、站在星球上时，太阳系先收起来
+    setHidden(reminderHidden || eclipse.active || stand.standingOn != null)
 
     val nowMs = System.currentTimeMillis()
     hoverSince.entries.removeAll { nowMs - it.value > 3000 }
@@ -809,6 +1329,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     if (!bodies.any { it.held || it.hovered } && !moverHeld) adjustDistance(head, dt) else pinchStart = null
     updateMover(head, dt)
+    updateButtons(head)
     updateWarp(head, dt)
     if (!warp.active) buildPendingSystems()
     updateFollow(head, dt)
@@ -818,6 +1339,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     updateBodies(head, dt, frozen)
     updateEffects(head, dt)
+    if (!frozen && systemIndex == 0) {
+      val earthSec = systemLayouts[0].planets.firstOrNull { it.body.id == "earth" }?.orbitSeconds ?: 30f
+      yearsElapsed += timeScale * userSpeed * dt / earthSec
+    }
+    updateFeatures(head, dt)
     for (b in bodies) {
       val run = !frozen && !hidden
       b.flow?.tick(dt, run, b.held)
@@ -989,6 +1515,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   private fun orbitTargetRaw(b: Body): Vector3 {
     if (b.body.isSun) return center
+    if (b.body.id == "comet") return cometPos(b.angle)
     b.parent?.let { p ->
       // 月球绕地球转（轨道面相对黄道倾斜约 5°），留在地球的轨道位置上；地球被拿起时月球不跟着走
       val c = orbitTargetRaw(p)
@@ -1149,17 +1676,19 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   }
 
   private fun updateBodies(head: Pose, dt: Float, frozen: Boolean) {
+    if (modeLerp > 0f) modeLerp = max(0f, modeLerp - dt)
     // 同一时间只能拿一颗星球：已经拿着的那颗优先，其余的暂时不能抓
     val grabbedNow = if (moverHeld) emptyList() else bodies.filter { isHeld(it) }
     val active = activeBody?.takeIf { it in grabbedNow } ?: grabbedNow.firstOrNull()
     activeBody = active
-    for (b in bodies) setGrabEnabled(b.entity, !hidden && !moverHeld && !warp.active && (active == null || b === active))
+    for (b in bodies) setGrabEnabled(b.entity, !hidden && bodyShown(b) && !moverHeld && !warp.active && (active == null || b === active))
     for (b in bodies) {
       val heldNow = b === active
       b.hovered = isHovered(b)
       if (b.parent != null && !heldNow) updateMoonSpread(b, head, dt)
       if (!frozen) {
-        if (b.layout.orbitSeconds > 0f) b.angle += timeScale * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
+        if (b.body.id == "comet") b.angle += timeScale * userSpeed * dt * cometRate(b.angle)
+        else if (b.layout.orbitSeconds > 0f) b.angle += timeScale * userSpeed * dt * 2f * PI.toFloat() / b.layout.orbitSeconds
         // 自转不停，看起来一直在"活动"；被抓着时停止自转，由手来转
         if (!heldNow && b.locked) {
           // 潮汐锁定：贴图正中（经度 0°）永远朝着恒星
@@ -1168,8 +1697,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
           // 潮汐锁定：月球转过的角度 = 绕地球转过的角度，始终同一面朝地球
           b.spinDeg = (b.angle * 180f / PI.toFloat()) % 360f
         } else if (!heldNow) {
-          b.spinDeg = (b.spinDeg + dt * 360f / b.layout.spinSeconds) % 360f
-          b.cloudDeg = (b.cloudDeg + dt * 360f / (b.layout.spinSeconds * 0.92f)) % 360f
+          b.spinDeg = (b.spinDeg + userSpeed * dt * 360f / b.layout.spinSeconds) % 360f
+          b.cloudDeg = (b.cloudDeg + userSpeed * dt * 360f / (b.layout.spinSeconds * 0.92f)) % 360f
         }
       }
       val orbitRot = b.tilt * Quaternion(0f, b.spinDeg, 0f)
@@ -1222,7 +1751,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         b.inspect.setComponent(Scale(Vector3(b.diameter)))
       } else {
         if (b.held) onGrabEnd(b)
-        val target = orbitTarget(b)
+        val mt = modeTarget(b)
+        val target = mt ?: orbitTarget(b)
+        val smoothMode = systemIndex == 0 && (mt != null || modeLerp > 0f)
         b.pos =
             if (b.returnT >= 0f) {
               b.returnT += dt / RETURN_SECONDS
@@ -1234,14 +1765,18 @@ class SolarSystemController(private val activity: AppSystemActivity) {
               cloudRot = rot
               if (b.returnT >= 1f) b.returnT = -1f
               p
+            } else if (smoothMode) {
+              // 切换"真实大小 / 真实距离"时平滑地飞过去
+              b.pos.lerp(target, 1f - exp(-4f * dt))
             } else if (b.parent != null) {
               // 月球平滑地跟过去（地球被拿起、或让开时不会瞬移）
               b.pos.lerp(target, 1f - exp(-10f * dt))
             } else {
               target
             }
-        val want = b.layout.diameter * (if (b.hovered) 1.2f else 1f)
-        b.diameter = approach(b.diameter, want, dt, 6f)
+        val want = modeDiameter(b) * (if (b.hovered) 1.2f else 1f)
+        b.diameter = approach(b.diameter, want, dt, if (smoothMode) 3f else 6f)
+        setVisible(b.entity, !hidden && bodyShown(b))
         b.entity.setComponent(Transform(Pose(b.pos, rot)))
         b.entity.setComponent(Scale(Vector3(b.diameter * appear)))
         if (b.cardTimer > 0f) b.cardTimer -= dt
@@ -1249,6 +1784,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       b.held = heldNow
       b.curRot = rot
 
+      b.ring?.let { setVisible(it, !hidden) }
+      b.clouds?.let { setVisible(it, !hidden) }
       b.ring?.let { ring ->
         // 光环始终在星球赤道面上；环自己的公转由 RingFlow 的贴图表现，不跟着星球自转
         val ringBase = if (heldNow || b.returnT >= 0f) rot else b.tilt
@@ -1278,6 +1815,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val fx = b.explosion ?: Explosion(activity, b.body.id, b.swatch).also { b.explosion = it }
     fx.trigger(b.pos, b.layout.inspectDiameter)
     if (currentMsg == Msg.HINT) hideMessage()
+    onPickFeature(b)
     Log.i(TAG, "Grabbed ${b.body.id}")
   }
 
@@ -1322,7 +1860,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             .maxByOrNull { it.lastGrabTime }
     for (b in bodies) {
       // 月球离地球很近，名字牌只在手靠近月球时显示，免得和地球的挡在一起
-      val showTag = !hidden && !warp.active && b !== cardBody && (b.parent == null || b.hovered)
+      val showTag = !hidden && !warp.active && b !== cardBody && bodyShown(b) && (b.parent == null || b.hovered || modeActive())
       setVisible(b.tag, showTag)
       if (showTag) {
         val p = b.pos + UP * (b.diameter / 2f + 0.045f)
@@ -1336,13 +1874,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       }
     }
 
-    setVisible(note, !hidden && !warp.active && cardBody !== sun)
+    setVisible(note, !hidden && !warp.active && cardBody !== sun && !modeActive())
     if (!hidden) {
       val p = sun.pos + UP * (sun.diameter / 2f + 0.11f)
       note.setComponent(Transform(Pose(p, facing(p, head))))
     }
 
-    setVisible(orbits, !hidden)
+    setVisible(orbits, !hidden && !(modeActive() && scaleMode == ScaleMode.TRUE_SIZE))
     orbits.setComponent(Transform(Pose(Vector3(center.x, center.y - 0.002f, center.z), Quaternion(-90f, 0f, 0f))))
     orbits.setComponent(Scale(Vector3(max(0.001f, appear))))
   }
@@ -1382,11 +1920,17 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       BreakReminder.State.BREAK -> showMessage(Msg.BREAK, 0f)
       BreakReminder.State.SESSION_OVER -> {
         showMessage(Msg.SESSION_OVER, 0f)
+        reminderHidden = true
+        quiz.stop()
+        probe.stop()
+        stand.exit()
+        if (eclipse.active) toggleEclipse()
+        narrator.stop()
         setHidden(true)
       }
       BreakReminder.State.PLAYING -> {
         if (currentMsg == Msg.BREAK || currentMsg == Msg.SESSION_OVER) hideMessage()
-        setHidden(false)
+        reminderHidden = false
       }
     }
   }
@@ -1395,7 +1939,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     if (hidden == h) return
     hidden = h
     for (b in bodies) {
-      setVisible(b.entity, !h)
+      setVisible(b.entity, !h && bodyShown(b))
       if (h) setVisible(b.inspect, false)
       b.ring?.let { setVisible(it, !h) }
       b.clouds?.let { setVisible(it, !h) }

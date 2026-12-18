@@ -361,6 +361,37 @@ object SolarSystemCatalog {
               ),
       )
 
+  /** 哈雷彗星：彗核其实是土豆形的"脏雪球"（约 15 × 8 km），这里按平均半径 5.5 km。 */
+  val COMET =
+      CelestialBody(
+          id = "comet",
+          nameZh = "哈雷彗星",
+          nameEn = "Halley's Comet",
+          radiusKm = 5.5f,
+          orbitAu = 17.8f,
+          orbitPeriodDays = 27510f,
+          rotationPeriodHours = 52.8f,
+          axialTiltDeg = 20f,
+          style = SurfaceStyle.MERCURY,
+          hasRings = false,
+          statsOverride = "彗核长约 15 km · 绕太阳一圈约 76 年 · 下次回来：2061 年",
+          facts =
+              listOf(
+                  Fact(
+                      "彗星是冰、尘土和石头组成的“脏雪球”，平时又黑又小。",
+                      "A comet is a \"dirty snowball\" of ice, dust and rock. Most of the time it is small and dark.",
+                  ),
+                  Fact(
+                      "靠近太阳时，冰变成气体喷出来，形成长长的尾巴。尾巴永远背着太阳！",
+                      "Near the Sun its ice turns to gas and forms long tails. The tails always point away from the Sun!",
+                  ),
+                  Fact(
+                      "哈雷彗星大约 76 年回来一次，上次是 1986 年，下次是 2061 年。",
+                      "Halley's Comet comes back about every 76 years. It last visited in 1986 and returns in 2061.",
+                  ),
+              ),
+      )
+
   /** 木星半径，用于把行星大小归一化。 */
   const val LARGEST_PLANET_RADIUS_KM = 69911f
 }

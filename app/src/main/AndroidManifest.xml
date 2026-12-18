@@ -24,6 +24,13 @@
   <uses-feature android:name="com.oculus.feature.RENDER_MODEL" android:required="false" />
   <uses-permission android:name="com.oculus.permission.RENDER_MODEL" />
 
+  <!-- 中英语音讲解要用系统的文字转语音服务（Android 11 以上需要声明才能找到它） -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.TTS_SERVICE" />
+    </intent>
+  </queries>
+
   <application
     android:allowBackup="false"
     android:label="@string/app_name"

@@ -47,9 +47,30 @@ object PlanetTextures {
       load(context, assetName(body.id), sampleSize(body.id))
           ?: when (body.id) {
             "moon" -> cached(context, "moon_v1.png") { Bitmap.createBitmap(MoonSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888) }
+            "comet" -> cometSurface()
             "pluto" -> cached(context, "pluto_v1.png") { Bitmap.createBitmap(PlutoSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888) }
             else -> ExoSystems.surface(body.id) ?: Textures.surface(body.style, seed = seed)
           }
+
+  /** 彗核：很黑的尘土外壳（反射率只有 4%，比煤还黑），几块亮一点的冰斑和坑 */
+  private fun cometSurface(w: Int = 256, h: Int = 128): Bitmap {
+    val n = MoonSurface.ValueNoise(1986)
+    val px = IntArray(w * h)
+    for (y in 0 until h) for (x in 0 until w) {
+      val lat = (0.5f - (y + 0.5f) / h) * Math.PI.toFloat()
+      val lon = (x + 0.5f) / w * 2f * Math.PI.toFloat()
+      val vx = kotlin.math.cos(lat) * kotlin.math.cos(lon)
+      val vy = kotlin.math.sin(lat)
+      val vz = kotlin.math.cos(lat) * kotlin.math.sin(lon)
+      val b = n.fbm(vx * 3f, vy * 3f, vz * 3f, 5)
+      val d = n.fbm(vx * 12f + 5f, vy * 12f, vz * 12f, 3)
+      var v = 0.16f + 0.14f * b + 0.08f * d
+      if (n.noise(vx * 6f + 9f, vy * 6f, vz * 6f) > 0.78f) v += 0.35f
+      val c = (v.coerceIn(0f, 1f) * 255).toInt()
+      px[y * w + x] = Color.rgb(c, (c * 0.97f).toInt(), (c * 0.93f).toInt())
+    }
+    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+  }
 
   /**
    * 用代码画的大贴图（月球、冥王星）第一次生成后存到应用缓存里，以后打开直接读，不用再算几秒。

@@ -167,10 +167,18 @@ class RingFlow(base: Bitmap, profile: IntArray?) {
     viewZ = viewLocal.z
   }
 
+  @Volatile private var firstFrameReady = false
+
+  /** 在后台线程先把第一帧算好，主线程创建贴图时就不用再算（加快启动） */
+  fun prepareFirstFrame() {
+    render(0f, buffers[0])
+    firstFrameReady = true
+  }
+
   fun createTexture(): SceneTexture {
     texture?.let { return it }
     val buf = buffers[0]
-    render(0f, buf)
+    if (!firstFrameReady) render(0f, buf)
     val tex = SceneTexture(SIZE, SIZE, 1, SamplerConfig(), null)
     tex.update(buf, SIZE, SIZE, SIZE * 4)
     texture = tex

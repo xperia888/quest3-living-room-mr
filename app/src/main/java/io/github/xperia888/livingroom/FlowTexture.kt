@@ -351,10 +351,18 @@ class FlowTexture(
   private fun newBuffer(): ByteBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.LITTLE_ENDIAN)
 
   /** 第一次调用时创建 GPU 贴图并填入第一帧（在网格创建时调用）。 */
+  @Volatile private var firstFrameReady = false
+
+  /** 在后台线程先把第一帧算好，主线程创建贴图时就不用再算（加快启动） */
+  fun prepareFirstFrame() {
+    render(0f, buffers[0])
+    firstFrameReady = true
+  }
+
   fun createTexture(): SceneTexture {
     texture?.let { return it }
     val buf = buffers[0]
-    render(0f, buf)
+    if (!firstFrameReady) render(0f, buf)
     val tex = SceneTexture(width, height, 1, SamplerConfig(), null)
     tex.update(buf, width, height, width * 4)
     texture = tex

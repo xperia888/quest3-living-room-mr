@@ -12,6 +12,10 @@
 package io.github.xperia888.livingroom
 
 import android.graphics.Bitmap
+import java.util.concurrent.Future
+import java.util.concurrent.Executors
+import java.util.concurrent.Callable
+import android.os.SystemClock
 import android.graphics.Color
 import android.net.Uri
 import android.util.Log
@@ -228,7 +232,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   /** 现在正拿在手里的那颗星球（同一时间只允许一颗） */
   private var activeBody: Body? = null
   /** 所有星系的天体和布局；bodies 是当前显示的那一组 */
-  private val systems = mutableListOf<List<Body>>()
+  private val systems = mutableListOf<List<Body>?>()
   private val systemLayouts = mutableListOf<SystemLayout>()
   private var systemIndex = 0
   private lateinit var switcher: Entity
@@ -256,24 +260,28 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   // ---------------------------------------------------------------- 创建
 
   fun create() {
-    val solar =
-        createBodies(
-            listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON,
-            listOf(layout.sun) + layout.planets + moonLayout(),
-        )
-    solar.firstOrNull { it.body.id == "moon" }?.parent = solar.firstOrNull { it.body.id == "earth" }
+    val t0 = SystemClock.elapsedRealtime()
+    // 太阳系的贴图、流动纹理、光晕、名字牌全部在后台多线程并行准备（以前都在主线程一个个算，打开很慢）
+    val solarBodies = listOf(SolarSystemCatalog.SUN) + SolarSystemCatalog.PLANETS + SolarSystemCatalog.MOON
+    val solarPreps = solarBodies.mapIndexed { i, b -> prepPool.submit(Callable { prepare(b, i + 1) }) }
+    // 其他星系排在后面慢慢准备，启动后再悄悄建好
     val tl = Trappist.layout()
-    val trappist = createBodies(listOf(Trappist.STAR) + Trappist.PLANETS, listOf(tl.sun) + tl.planets)
     val kl = ExoSystems.kepler90Layout()
-    val kepler = createBodies(listOf(ExoSystems.KEPLER90_STAR) + ExoSystems.KEPLER90_PLANETS, listOf(kl.sun) + kl.planets)
     val pl = ExoSystems.proximaLayout()
-    val proxima = createBodies(listOf(ExoSystems.PROXIMA_STAR) + ExoSystems.PROXIMA_PLANETS, listOf(pl.sun) + pl.planets)
-    systems += listOf(solar, trappist, kepler, proxima)
+    val exoDefs =
+        listOf(
+            listOf(Trappist.STAR) + Trappist.PLANETS to tl,
+            listOf(ExoSystems.KEPLER90_STAR) + ExoSystems.KEPLER90_PLANETS to kl,
+            listOf(ExoSystems.PROXIMA_STAR) + ExoSystems.PROXIMA_PLANETS to pl,
+        )
     systemLayouts += listOf(layout, tl, kl, pl)
+    systemPreps += solarPreps
+    for ((list, _) in exoDefs) systemPreps += list.mapIndexed { i, b -> prepPool.submit(Callable { prepare(b, 100 + i) }) }
+
+    val solar = build(solarPreps.map { it.get() }, listOf(layout.sun) + layout.planets + moonLayout())
+    solar.firstOrNull { it.body.id == "moon" }?.parent = solar.firstOrNull { it.body.id == "earth" }
+    systems += listOf(solar, null, null, null)
     bodies.addAll(solar)
-    deactivate(trappist)
-    deactivate(kepler)
-    deactivate(proxima)
 
     note =
         quadEntity("mesh://note", NOTE_W, NOTE_H) {
@@ -289,21 +297,96 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     sunActivity = SunActivity(activity).also { it.create() }
     warp = WarpEffect(activity).also { it.create() }
     createMover()
+    Log.i(TAG, "startup: create() took ${SystemClock.elapsedRealtime() - t0} ms")
   }
 
-  /** 给一组天体创建网格、贴图、碰撞球、名字牌和信息卡。 */
-  private fun createBodies(all: List<CelestialBody>, layouts: List<PlanetLayout>): List<Body> {
-    val out = mutableListOf<Body>()
-    for ((i, b) in all.withIndex()) {
-      val body = Body(layouts[i])
-      val bmp = PlanetTextures.surface(activity, b, i + 1)
-      body.swatch = PlanetTextures.swatch(bmp)
-      if (b.id == "earth") body.flow = FlowTexture(bmp, 1024, 512, FlowProfiles.earthOcean, ocean = true)
-      FlowProfiles.forBody(b.id)?.let { profile ->
-        val big = b.id == "jupiter"
-        val swirl = if (big) FlowTexture.findRedSpot(bmp) else null
-        body.flow = FlowTexture(bmp, if (big) 1024 else 512, if (big) 512 else 256, profile, swirl, boil = b.isSun)
+  /** 后台准备好的一个天体：贴图、流动纹理、光晕、名字牌和信息卡的图片 */
+  private class Prep(
+      val b: CelestialBody,
+      val bmp: Bitmap,
+      val swatch: Int,
+      val flow: FlowTexture?,
+      val ring: RingFlow?,
+      val cloudFlow: FlowTexture?,
+      val halo: FadeTexture?,
+      val halo2: FadeTexture?,
+      val tagBmp: Bitmap,
+      val cardBmp: Bitmap,
+  )
+
+  private val prepPool =
+      Executors.newFixedThreadPool(3) { r -> Thread(r, "solar-prep").apply { isDaemon = true } }
+  /** 每个星系的准备任务（按星系顺序：太阳系、TRAPPIST-1、开普勒-90、比邻星） */
+  private val systemPreps = mutableListOf<List<Future<Prep>>>()
+
+  /** 纯计算，可以在后台线程跑（不碰实体和 GPU） */
+  private fun prepare(b: CelestialBody, seed: Int): Prep {
+    val t0 = SystemClock.elapsedRealtime()
+    val bmp = PlanetTextures.surface(activity, b, seed)
+    val swatch = PlanetTextures.swatch(bmp)
+    var flow: FlowTexture? = null
+    if (b.id == "earth") flow = FlowTexture(bmp, 1024, 512, FlowProfiles.earthOcean, ocean = true)
+    FlowProfiles.forBody(b.id)?.let { profile ->
+      val big = b.id == "jupiter"
+      val swirl = if (big) FlowTexture.findRedSpot(bmp) else null
+      flow = FlowTexture(bmp, if (big) 1024 else 512, if (big) 512 else 256, profile, swirl, boil = b.isSun)
+    }
+    val ring = if (b.hasRings) RingFlow(PlanetTextures.saturnRing(activity), PlanetTextures.saturnRingProfile(activity)) else null
+    val cloudFlow =
+        when (b.id) {
+          "mars" -> FlowTexture(PlanetTextures.marsDust(), 512, 256, FlowProfiles.marsDust, cloudAlpha = true)
+          "earth" -> PlanetTextures.earthClouds(activity)?.let { FlowTexture(it, 512, 256, FlowProfiles.earthClouds, cloudAlpha = true) }
+          else -> null
+        }
+    var halo: FadeTexture? = null
+    var halo2: FadeTexture? = null
+    if (b.isSun) {
+      val red = b.style == SurfaceStyle.RED_DWARF
+      halo = FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3f, 11, 0.8f, red = red))
+      halo2 = FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3.6f, 29, 0.45f, red = red))
+    } else {
+      PlanetTextures.atmosphereColor(b.id)?.let { c -> halo = FadeTexture.fromBitmap(PlanetTextures.glow(c, 0.85f, 0.3f, 2.2f, size = 128)) }
+    }
+    flow?.prepareFirstFrame()
+    ring?.prepareFirstFrame()
+    cloudFlow?.prepareFirstFrame()
+    val pr = Prep(b, bmp, swatch, flow, ring, cloudFlow, halo, halo2, Textures.nameTag(b.nameZh, b.nameEn), Textures.infoCard(b, swatch))
+    Log.i(TAG, "startup: prepared ${b.id} in ${SystemClock.elapsedRealtime() - t0} ms")
+    return pr
+  }
+
+  /** 第 idx 个星系还没建好就现在建（要用到时才会走到这里） */
+  private fun ensureSystem(idx: Int): List<Body> {
+    systems[idx]?.let { return it }
+    val t0 = SystemClock.elapsedRealtime()
+    val l = systemLayouts[idx]
+    val list = build(systemPreps[idx].map { it.get() }, listOf(l.sun) + l.planets)
+    deactivate(list)
+    systems[idx] = list
+    Log.i(TAG, "built system $idx in ${SystemClock.elapsedRealtime() - t0} ms")
+    return list
+  }
+
+  /** 启动 2 秒后，哪个星系的贴图在后台准备好了，就趁空把它建好（每帧最多一个） */
+  private fun buildPendingSystems() {
+    if (elapsed < 2f) return
+    for (i in systems.indices) {
+      if (systems[i] == null && systemPreps[i].all { it.isDone }) {
+        ensureSystem(i)
+        return
       }
+    }
+  }
+
+  /** 在主线程用准备好的数据创建网格、碰撞球、名字牌和信息卡。 */
+  private fun build(preps: List<Prep>, layouts: List<PlanetLayout>): List<Body> {
+    val out = mutableListOf<Body>()
+    for ((i, pr) in preps.withIndex()) {
+      val b = pr.b
+      val body = Body(layouts[i])
+      val bmp = pr.bmp
+      body.swatch = pr.swatch
+      body.flow = pr.flow
       val surfaceUri = "mesh://body/${b.id}"
       activity.registerMeshCreator(surfaceUri) { _: Entity ->
         val tex = body.flow?.createTexture() ?: SceneTexture(bmp)
@@ -328,10 +411,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       body.inspect = plainEntity(surfaceUri)
       setVisible(body.inspect, false)
 
-      if (b.hasRings) {
+      pr.ring?.let { rf ->
         val ringUri = "mesh://ring/${b.id}"
         val half = 0.5f * Textures.RING_OUTER
-        val rf = RingFlow(PlanetTextures.saturnRing(activity), PlanetTextures.saturnRingProfile(activity))
         body.ringFlow = rf
         activity.registerMeshCreator(ringUri) { _: Entity ->
           val mat =
@@ -343,46 +425,22 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         body.ring = plainEntity(ringUri)
       }
 
-      if (b.id == "mars") {
-        // 火星沙尘暴层：比地表略大一点的半透明球
-        val uri = "mesh://clouds/mars"
-        val cf = FlowTexture(PlanetTextures.marsDust(), 512, 256, FlowProfiles.marsDust, cloudAlpha = true)
+      // 火星沙尘暴层 / 地球云层：比地表略大一点的半透明球
+      pr.cloudFlow?.let { cf ->
+        val uri = "mesh://clouds/${b.id}"
         body.cloudFlow = cf
         activity.registerMeshCreator(uri) { _: Entity ->
           SceneMesh.sphere(0.5f, SceneMaterial(cf.createTexture(), AlphaMode.TRANSLUCENT).apply { setRoughness(1f) })
         }
         body.clouds = plainEntity(uri)
       }
-      if (b.id == "earth") {
-        PlanetTextures.earthClouds(activity)?.let { cloudBmp ->
-          val uri = "mesh://clouds/earth"
-          val cf = FlowTexture(cloudBmp, 512, 256, FlowProfiles.earthClouds, cloudAlpha = true)
-          body.cloudFlow = cf
-          activity.registerMeshCreator(uri) { _: Entity ->
-            SceneMesh.sphere(
-                0.5f,
-                SceneMaterial(cf.createTexture(), AlphaMode.TRANSLUCENT).apply { setRoughness(1f) },
-            )
-          }
-          body.clouds = plainEntity(uri)
-        }
-      }
 
-      // 光晕：太阳是两层会脉动的大光晕，有大气的行星是一圈贴着边缘的辉光
-      if (b.isSun) {
-        // 两层日冕（冕流分布不同），以不同速度慢慢转动、伸缩，冕流看起来在变化
-        val red = b.style == SurfaceStyle.RED_DWARF
-        body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3f, 11, 0.8f, red = red)))
-        body.halo2 = fadeQuadEntity("mesh://halo2/${b.id}", FadeTexture.fromBitmap(PlanetTextures.corona(1f / 3.6f, 29, 0.45f, red = red)))
-      } else {
-        PlanetTextures.atmosphereColor(b.id)?.let { c ->
-          body.halo = fadeQuadEntity("mesh://halo/${b.id}", FadeTexture.fromBitmap(PlanetTextures.glow(c, 0.85f, 0.3f, 2.2f, size = 128)))
-        }
-      }
+      // 光晕：恒星是两层会慢慢变化的日冕，有大气的行星是一圈贴着边缘的辉光
+      pr.halo?.let { body.halo = fadeQuadEntity("mesh://halo/${b.id}", it) }
+      pr.halo2?.let { body.halo2 = fadeQuadEntity("mesh://halo2/${b.id}", it) }
 
-      body.tag = quadEntity("mesh://tag/${b.id}", TAG_W, TAG_H) { Textures.nameTag(b.nameZh, b.nameEn) }
-      val swatch = body.swatch
-      body.card = quadEntity("mesh://card/${b.id}", CARD_W, CARD_H) { Textures.infoCard(b, swatch) }
+      body.tag = quadEntity("mesh://tag/${b.id}", TAG_W, TAG_H) { pr.tagBmp }
+      body.card = quadEntity("mesh://card/${b.id}", CARD_W, CARD_H) { pr.cardBmp }
       setVisible(body.card, false)
       body.locked = ExoSystems.isLocked(b.id)
       out += body
@@ -427,7 +485,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     deactivate(bodies)
     systemIndex = (systemIndex + 1) % systems.size
     bodies.clear()
-    bodies.addAll(systems[systemIndex])
+    bodies.addAll(ensureSystem(systemIndex))
     layout = systemLayouts[systemIndex]
     activeBody = null
     for (b in bodies) {
@@ -707,6 +765,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     if (!bodies.any { it.held || it.hovered } && !moverHeld) adjustDistance(head, dt) else pinchStart = null
     updateMover(head, dt)
     updateWarp(head, dt)
+    if (!warp.active) buildPendingSystems()
     updateFollow(head, dt)
 
     if (reminder.tick(dt)) applyReminderState()

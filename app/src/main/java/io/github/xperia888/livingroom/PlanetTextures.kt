@@ -46,10 +46,30 @@ object PlanetTextures {
   fun surface(context: Context, body: CelestialBody, seed: Int): Bitmap =
       load(context, assetName(body.id), sampleSize(body.id))
           ?: when (body.id) {
-            "moon" -> Bitmap.createBitmap(MoonSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
-            "pluto" -> Bitmap.createBitmap(PlutoSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888)
+            "moon" -> cached(context, "moon_v1.png") { Bitmap.createBitmap(MoonSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888) }
+            "pluto" -> cached(context, "pluto_v1.png") { Bitmap.createBitmap(PlutoSurface.generate(1024, 512), 1024, 512, Bitmap.Config.ARGB_8888) }
             else -> ExoSystems.surface(body.id) ?: Textures.surface(body.style, seed = seed)
           }
+
+  /**
+   * 用代码画的大贴图（月球、冥王星）第一次生成后存到应用缓存里，以后打开直接读，不用再算几秒。
+   * 改了画法时把文件名里的版本号加一。
+   */
+  private fun cached(context: Context, name: String, make: () -> Bitmap): Bitmap {
+    val f = java.io.File(context.cacheDir, name)
+    try {
+      if (f.exists()) BitmapFactory.decodeFile(f.path)?.let { return it }
+    } catch (t: Throwable) {
+      Log.w(TAG, "cache read failed: $name", t)
+    }
+    val bmp = make()
+    try {
+      f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    } catch (t: Throwable) {
+      Log.w(TAG, "cache write failed: $name", t)
+    }
+    return bmp
+  }
 
   /** 地球云层：把云图的亮度当作透明度（白云，其余透明）。没有贴图时返回 null。 */
   fun earthClouds(context: Context): Bitmap? {

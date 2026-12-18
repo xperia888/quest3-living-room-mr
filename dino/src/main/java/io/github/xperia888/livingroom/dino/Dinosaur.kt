@@ -47,7 +47,17 @@ class Dinosaur(
     spawnWild: Boolean = false,
 ) {
   /** 远古世界里的活动范围：以 center 为圆心的圆环，另有一个湖（不进湖里） */
-  class WildArea(val center: Vector3, val rMin: Float, val rMax: Float, val lake: Vector3?, val lakeR: Float)
+  class WildArea(
+      val center: Vector3,
+      val rMin: Float,
+      val rMax: Float,
+      val lake: Vector3?,
+      val lakeR: Float,
+      /** 到水边的距离（x,z 世界坐标）：<0 = 在水里；null = 只有那个圆湖 */
+      val water: ((Float, Float) -> Float)? = null,
+      /** 河道中心线（世界坐标） */
+      val river: List<Vector3> = emptyList(),
+  )
 
   enum class State {
     ENTER,
@@ -134,6 +144,19 @@ class Dinosaur(
   private var swoopTimer = 15f + Random.nextFloat() * 20f
   private var callTimer = 8f + Random.nextFloat() * 10f
   private var eatTimer = 0f
+  // ---- 游泳（沧龙、皮氏吐龙）----
+  /** 在河里来回游（否则在湖里绕圈） */
+  private var inRiver = false
+  /** 河道上走过的距离（米）和方向 */
+  private var riverS = 0f
+  private var riverDir = 1f
+  private var riverOffset = 0f
+  private var riverPts: List<Vector3>? = null
+  /** 身体中心在水面下多深（米，正数 = 在水下） */
+  private var swimDepth = 0f
+  private var swimDepthTarget = 0f
+  private var diveTimer = 10f + Random.nextFloat() * 15f
+  private var surfaceT = 0f
 
   init {
     walkCycle = species.walkClip
@@ -194,6 +217,13 @@ class Dinosaur(
       flyRadiusTarget = flyRadius
       flyHeight = if (area != null) 6f + Random.nextFloat() * 8f else 0f
       flyHeightTarget = flyHeight
+    } else if (species.swimmer) {
+      path.clear()
+      chargeSpot = null
+      state = State.WANDER
+      flyRadius = if (area != null) 0f else 1.5f
+      flyHeight = if (area != null) 0f else 1.1f
+      wild = area != null
     } else if (spawnWild && area != null) {
       path.clear()
       chargeSpot = null
@@ -214,7 +244,7 @@ class Dinosaur(
   private fun forward(): Vector3 = Vector3(sin(yaw), 0f, cos(yaw))
 
   /** 嘴巴附近的位置（用来放叫声） */
-  fun headPos(): Vector3 = if (species.flyer) pos + forward() * (front * 0.8f) else pos + forward() * (front * 0.85f) + UP * (top * 0.85f)
+  fun headPos(): Vector3 = if (species.airOrWater) pos + forward() * (front * 0.8f) else pos + forward() * (front * 0.85f) + UP * (top * 0.85f)
 
   private fun play(track: Int, type: PlaybackType = PlaybackType.LOOP) {
     if (useStatic || track == curAnim) return
@@ -259,6 +289,12 @@ class Dinosaur(
       roar()
       return
     }
+    if (species.swimmer) {
+      // 浮出水面，张嘴叫一声
+      surfaceT = max(2.2f, roarClip * 1.5f)
+      roar()
+      return
+    }
     faceTarget = Vector3(user.x, room.floorY, user.z)
     state = State.REACT
     stateTimer = max(1.8f, roarClip * 2f)
@@ -272,7 +308,7 @@ class Dinosaur(
     state = State.LEAVE
     stateTimer = 0f
     path.clear()
-    if (species.flyer) return
+    if (species.airOrWater) return
     path.add(Vector3(exitPoint.x, room.floorY, exitPoint.z))
     faceTarget = null
     play(species.animRun)
@@ -286,6 +322,14 @@ class Dinosaur(
   /** 手到恐龙身体表面的大概距离（米）；<0 表示手在身体里 */
   fun distanceToBody(p: Vector3): Float {
     if (species.flyer) return (p - pos).length() - halfWidth * 0.45f
+    if (species.swimmer) {
+      // 身体是一根从尾巴到鼻子的"胶囊"
+      val f = forward()
+      val a = pos - f * (back * 0.8f)
+      val ab = f * (front * 0.9f + back * 0.8f)
+      val t = ((p - a).dot(ab) / max(1e-4f, ab.dot(ab))).coerceIn(0f, 1f)
+      return (p - (a + ab * t)).length() - top * 0.8f
+    }
     if (p.y > room.floorY + top + 0.1f) return 99f
     val f = forward()
     val a = pos - f * (back * 0.75f)
@@ -309,6 +353,10 @@ class Dinosaur(
     fleeCooldown = max(0f, fleeCooldown - dt)
     if (species.flyer) {
       tickFlyer(dt, user, frozen)
+      return
+    }
+    if (species.swimmer) {
+      tickSwimmer(dt, user, frozen)
       return
     }
     // 地面高度可能在房间对齐后变化：每帧都贴着地面
@@ -606,7 +654,7 @@ class Dinosaur(
       if (species.id == "spinosaurus" && a.lake != null) {
         // 棘龙喜欢在湖边转悠
         val ang = Random.nextFloat() * 2f * PI.toFloat()
-        val r = a.lakeR + 2f + Random.nextFloat() * 5f
+        val r = a.lakeR * 1.12f + 1.5f + Random.nextFloat() * 4f
         p = Vector3(a.lake.x + sin(ang) * r, room.floorY, a.lake.z + cos(ang) * r)
       } else {
         val ang = curAng + (Random.nextFloat() * 2f - 1f) * 1.1f
@@ -624,13 +672,31 @@ class Dinosaur(
   }
 
   private fun wildSpotOk(a: WildArea, p: Vector3, user: Vector3): Boolean {
-    val lake = a.lake
-    if (lake != null && (Vector3(p.x - lake.x, 0f, p.z - lake.z)).length() < a.lakeR + halfWidth + 0.8f) return false
+    if (wet(a, p, halfWidth + 0.8f) || !dryPath(a, pos, p)) return false
     val toUser = Vector3(p.x - user.x, 0f, p.z - user.z).length()
     if (toUser < (if (length < 3f) 2.5f else 3f + front)) return false
     for (o in others()) {
-      if (o === this || o.state == State.GONE || o.species.flyer) continue
+      if (o === this || o.state == State.GONE || o.species.airOrWater) continue
       if (Vector3(p.x - o.pos.x, 0f, p.z - o.pos.z).length() < (length + o.length) * 0.45f + 1f) return false
+    }
+    return true
+  }
+
+  /** p 点离水边不到 margin 米（或在水里） */
+  private fun wet(a: WildArea, p: Vector3, margin: Float): Boolean {
+    val w = a.water
+    if (w != null) return w(p.x, p.z) < margin
+    val lake = a.lake ?: return false
+    return Vector3(p.x - lake.x, 0f, p.z - lake.z).length() < a.lakeR + margin
+  }
+
+  /** 从 from 直线走到 to，一路都不下水（陆地恐龙不过河） */
+  private fun dryPath(a: WildArea, from: Vector3, to: Vector3): Boolean {
+    val d = Vector3(to.x - from.x, 0f, to.z - from.z)
+    val n = (d.length() / 1.5f).toInt()
+    for (i in 1 until n) {
+      val t = i.toFloat() / n
+      if (wet(a, Vector3(from.x + d.x * t, 0f, from.z + d.z * t), halfWidth * 0.5f)) return false
     }
     return true
   }
@@ -639,7 +705,7 @@ class Dinosaur(
   private fun blockedByOther(): Boolean {
     val f = forward()
     for (o in others()) {
-      if (o === this || o.state == State.GONE || o.species.flyer) continue
+      if (o === this || o.state == State.GONE || o.species.airOrWater) continue
       val d = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z)
       val dist = d.length()
       if (dist < 1e-3f) continue
@@ -654,7 +720,7 @@ class Dinosaur(
     var threat: Dinosaur? = null
     var best = 10f
     for (o in others()) {
-      if (o === this || !o.species.carnivore || o.species.flyer || o.length < 6f || o.state == State.GONE) continue
+      if (o === this || !o.species.carnivore || o.species.airOrWater || o.length < 6f || o.state == State.GONE) continue
       val d = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z).length()
       if (d < best) {
         best = d
@@ -670,8 +736,7 @@ class Dinosaur(
       // 不跑出活动范围太远
       val fromC = Vector3(p.x - a.center.x, 0f, p.z - a.center.z)
       if (fromC.length() > a.rMax + 6f) continue
-      val lake = a.lake
-      if (lake != null && Vector3(p.x - lake.x, 0f, p.z - lake.z).length() < a.lakeR + halfWidth + 0.5f) continue
+      if (wet(a, p, halfWidth + 0.5f) || !dryPath(a, pos, p)) continue
       p = Vector3(p.x, room.floorY, p.z)
       path.clear()
       path.add(p)
@@ -744,6 +809,132 @@ class Dinosaur(
     }
     reactCooldown = max(0f, reactCooldown - dt)
     entity.setComponent(Transform(Pose(pos, flyRot)))
+  }
+
+  // ------------------------------------------------------------------ 游泳
+
+  /** 远古世界里决定在哪儿游：小的（皮氏吐龙）一半在河里，大的（沧龙）在湖里 */
+  private fun pickWater(a: WildArea) {
+    val riv = riverInArea(a)
+    riverPts = riv
+    inRiver = species.lengthM < 6f && riv.size >= 2 && (a.lake == null || Random.nextBoolean())
+    if (inRiver) {
+      riverS = Random.nextFloat() * polyLen(riv)
+      riverOffset = (Random.nextFloat() - 0.5f) * 2f
+    } else {
+      flyRadius = a.lakeR * (if (length > 8f) 0.42f else 0.3f + Random.nextFloat() * 0.35f)
+      flyRadiusTarget = flyRadius
+    }
+  }
+
+  /** 河道里离孩子 40 米以内的那一段（再远就看不清了） */
+  private fun riverInArea(a: WildArea): List<Vector3> {
+    val out = ArrayList<Vector3>()
+    val r = a.river
+    for (i in 0 until r.size - 1) {
+      val n = (Vector3(r[i + 1].x - r[i].x, 0f, r[i + 1].z - r[i].z).length() / 2f).toInt().coerceAtLeast(1)
+      for (k in 0 until n) {
+        val t = k.toFloat() / n
+        val p = Vector3(r[i].x + (r[i + 1].x - r[i].x) * t, 0f, r[i].z + (r[i + 1].z - r[i].z) * t)
+        val dc = Vector3(p.x - a.center.x, 0f, p.z - a.center.z).length()
+        // 进湖之前那一段（离湖心 lakeR + 4 米以内）不要：那里归沧龙
+        val lake = a.lake
+        val nearLake = lake != null && Vector3(p.x - lake.x, 0f, p.z - lake.z).length() < a.lakeR + 4f
+        if (dc < 40f && !nearLake) out.add(p)
+      }
+    }
+    return out
+  }
+
+  private fun polyLen(p: List<Vector3>): Float {
+    var l = 0f
+    for (i in 0 until p.size - 1) l += Vector3(p[i + 1].x - p[i].x, 0f, p[i + 1].z - p[i].z).length()
+    return l
+  }
+
+  /** 折线上走过 s 米的位置和前进方向 */
+  private fun polyAt(p: List<Vector3>, s0: Float): Pair<Vector3, Vector3> {
+    var s = s0
+    for (i in 0 until p.size - 1) {
+      val d = Vector3(p[i + 1].x - p[i].x, 0f, p[i + 1].z - p[i].z)
+      val l = d.length()
+      if (s <= l || i == p.size - 2) {
+        val t = (s / max(1e-4f, l)).coerceIn(0f, 1f)
+        return Pair(Vector3(p[i].x + d.x * t, 0f, p[i].z + d.z * t), d * (1f / max(1e-4f, l)))
+      }
+      s -= l
+    }
+    return Pair(p.last(), Vector3(0f, 0f, 1f))
+  }
+
+  /**
+   * 沧龙、皮氏吐龙：远古世界里在湖里绕圈或在河里来回游，背露出一点水面，时不时潜下去、
+   * 浮上来换气；被摸到（或偶尔自己）浮出水面叫一声。客厅里没有水：缩小后在孩子身边的半空中慢慢游（像水族馆）。
+   */
+  private fun tickSwimmer(dt: Float, user: Vector3, frozen: Boolean) {
+    val a = area
+    if (frozen && state != State.LEAVE) return
+    flyT += dt
+    stateTimer -= dt
+    if (a != null && flyRadius == 0f && !inRiver) pickWater(a)
+    val speedBase = (if (a != null) species.walkSpeed * ratio.coerceAtLeast(0.35f) else 0.45f) * (if (surfaceT > 0f) 0.4f else 1f)
+    var p: Vector3
+    var dir: Vector3
+    if (a != null && inRiver) {
+      val riv = riverPts ?: riverInArea(a).also { riverPts = it }
+      val len = polyLen(riv)
+      riverS += riverDir * speedBase * dt
+      if (riverS > len - 2f) riverDir = -1f
+      if (riverS < 2f) riverDir = 1f
+      val (q, d) = polyAt(riv, riverS.coerceIn(0f, len))
+      val side = Vector3(-d.z, 0f, d.x)
+      p = q + side * (riverOffset + sin(flyT * 0.3f) * 0.4f)
+      dir = d * riverDir
+    } else {
+      val c = if (a != null) a.lake ?: a.center else Vector3(user.x, room.floorY, user.z)
+      if (state == State.LEAVE) flyRadiusTarget += dt * 2f
+      flyRadius += (flyRadiusTarget - flyRadius) * (1f - kotlin.math.exp(-0.3f * dt))
+      if (a == null && state != State.LEAVE) flyRadiusTarget = 1.5f
+      // 绕圈游的时候半径慢慢变化，看起来不那么机械
+      val rr = flyRadius * (1f + 0.12f * sin(flyT * 0.13f))
+      flyAngle += flyDir * speedBase / max(0.5f, rr) * dt
+      p = Vector3(c.x + sin(flyAngle) * rr, 0f, c.z + cos(flyAngle) * rr)
+      dir = Vector3(cos(flyAngle) * flyDir, 0f, -sin(flyAngle) * flyDir)
+    }
+    // 深度：平时背刚好露出水面；隔一会儿潜下去（透过水面还能看见）；浮出水面叫的时候头和背都露出来
+    if (a != null) {
+      diveTimer -= dt
+      if (diveTimer <= 0f) {
+        diveTimer = 18f + Random.nextFloat() * 20f
+        swimDepthTarget = top * 2.2f
+      } else if (diveTimer < 12f) swimDepthTarget = top * 0.75f
+      if (surfaceT > 0f) swimDepthTarget = top * 0.15f
+      if (state == State.LEAVE) swimDepthTarget = top * 4f
+      if (state != State.LEAVE && surfaceT <= 0f && Random.nextFloat() < dt / 40f) {
+        surfaceT = max(2.2f, roarClip * 1.5f)
+        roar()
+      }
+    }
+    val oldDepth = swimDepth
+    swimDepth += (swimDepthTarget - swimDepth) * (1f - kotlin.math.exp(-0.6f * dt))
+    val bob = sin(flyT * 0.9f) * (if (a != null) top * 0.06f else 0.05f)
+    val y = if (a != null) room.floorY - swimDepth + bob else room.floorY + flyHeight + bob
+    // 平滑转向
+    if (flyT <= dt * 1.5f) yaw = atan2(dir.x, dir.z)
+    turn(atan2(dir.x, dir.z), dt, 1.5f)
+    pos = Vector3(p.x, y, p.z)
+    val climb = if (dt > 0f) ((oldDepth - swimDepth) / dt / max(0.3f, speedBase)).coerceIn(-0.35f, 0.35f) else 0f
+    val f = forward()
+    val rot = Quaternion.lookRotation((f + UP * climb).normalize(), UP)
+    if (surfaceT > 0f) {
+      surfaceT -= dt
+      play(species.animRoar)
+    } else play(species.animWalk)
+    if (state == State.LEAVE && stateTimer < -5f) {
+      destroy()
+      return
+    }
+    entity.setComponent(Transform(Pose(pos, rot)))
   }
 
   /** 沿着路径走。返回 true = 走到终点了。 */

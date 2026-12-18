@@ -46,6 +46,8 @@
 | 食肉牛龙 3D 模型（carnotaurus.glb） | 恐龙博物馆 | Cenker Turhan，"CARNOTAURUS"（Sketchfab） | https://sketchfab.com/3d-models/ab2350d7cd7e4727ad6052edfceb35c9 | CC BY 4.0 | 同上 |
 | 肿头龙 3D 模型（pachycephalosaurus.glb） | 恐龙博物馆 | seirogan，"Pachycephalosaurus_animation"（Sketchfab） | https://sketchfab.com/3d-models/740349873ae244ef8a19155b525d9193 | CC BY 4.0 | 同上 |
 | 鸟掌翼龙 3D 模型（ornithocheirus.glb，带飞行动画） | 恐龙博物馆 | Digital3dWorld，"Ornithocheirus"（Sketchfab） | https://sketchfab.com/3d-models/02d6ca0e98db474fa307b877ad2db90b | CC BY 4.0 | 同上（翼龙没有改下巴动画）；运行时翼展缩到约 4.5 米 |
+| 沧龙 3D 模型（mosasaurus.glb，带游泳动画） | 恐龙博物馆 | Epic_devolepment，"mosasaurus"（Sketchfab），经 dino-pals 项目整理绑定 | https://sketchfab.com/3d-models/6c343575d0df414aba162c69ac1f0105 | CC BY 4.0 | 去掉 Draco/KTX2 压缩、哑光；下巴张开 20°、分开上下颌并加深色口腔 |
+| 皮氏吐龙 3D 模型（pistosaurus.glb，带游泳动画） | 恐龙博物馆 | ricksticky，"Pistosaur Animated"（Sketchfab），经 dino-pals 项目整理绑定 | https://sketchfab.com/3d-models/773667575a264c7baa4ec404115a044b | CC BY 4.0 | 去掉 Draco/KTX2 压缩、哑光；下巴张开 18° |
 | 远古世界场景（models/world/prehistoric.glb）和天空（textures/sky_prehistoric.jpg） | 恐龙博物馆 | 本项目程序化生成（tools/world/gen.mjs、sky.mjs） | — | 自有 | 无第三方素材 |
 | 恐龙宝宝（霸王龙宝宝、三角龙宝宝） | 恐龙博物馆 | 同上面霸王龙、三角龙模型，运行时缩小到约 1 米 | 同上 | CC BY 4.0 | 只是缩小，没有改外形 |
 | 上面 11 个模型的骨骼绑定和待机/吼叫/吃东西/走路（翼龙是飞行）动画 | 恐龙博物馆 | Vincent Serpico，dino-pals 项目（程序化 Blender 绑定流程） | https://github.com/VincentAZ/dino-pals （文件在 web/public/assets/dinos/） | 代码 MIT；模型仍按各自作者的 CC BY 4.0 | 同上 |
@@ -60,7 +62,7 @@
 
 恐龙的体长、体重、年代、产地取常见科普数值（不同研究估计有出入，所以写"约"），参考：
 - 美国自然历史博物馆、伦敦自然历史博物馆的恐龙介绍页（Natural History Museum "Dino Directory"）
-- 维基百科对应条目（Tyrannosaurus、Triceratops、Sauroposeidon、Stegosaurus、Sauropelta、Velociraptor、Spinosaurus、Iguanodon、Carnotaurus、Pachycephalosaurus、Ornithocheirus）及其引用的研究
+- 维基百科对应条目（Tyrannosaurus、Triceratops、Sauroposeidon、Stegosaurus、Sauropelta、Velociraptor、Spinosaurus、Iguanodon、Carnotaurus、Pachycephalosaurus、Ornithocheirus、Mosasaurus、Pistosaurus）及其引用的研究
 
 ## 软件与 SDK
 

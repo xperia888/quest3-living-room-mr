@@ -26,6 +26,11 @@ import com.meta.spatial.toolkit.MeshCollision
 import com.meta.spatial.toolkit.Scale
 import com.meta.spatial.toolkit.Transform
 import com.meta.spatial.toolkit.Visible
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class DinoWorld(private val activity: AppSystemActivity) {
   companion object {
@@ -33,9 +38,16 @@ class DinoWorld(private val activity: AppSystemActivity) {
     private const val SKY_URI = "mesh://dino/sky-prehistoric"
     /** 天空球半径（米）：比最远的山和火山（约 710 米）还远 */
     private const val SKY_R = 900f
-    /** 湖在场景里的位置（和 tools/world/gen.mjs 里的 LAKE 一致） */
-    private val LAKE_LOCAL = Vector3(-24f, 0f, 30f)
-    const val LAKE_R = 11f
+    /** 湖在场景里的位置和半径（和 tools/world/gen.mjs 里的 LAKE、LAKE_R 一致） */
+    private val LAKE_LOCAL = Vector3(-30f, 0f, 40f)
+    const val LAKE_R = 17f
+    /** 河道中心线（场景坐标 x,z；从远处流进湖里），半宽 3.5 米；和 gen.mjs 里的 RIVER 一致 */
+    private val RIVER_LOCAL =
+        listOf(Vector3(52f, 0f, -64f), Vector3(32f, 0f, -36f), Vector3(19f, 0f, -12f), Vector3(13f, 0f, 8f), Vector3(4f, 0f, 25f), Vector3(-14f, 0f, 38f))
+    const val RIVER_HW = 3.5f
+
+    /** 湖岸不是正圆：和 gen.mjs 的 lakeEdge 一样稍微起伏 */
+    fun lakeEdge(a: Float): Float = LAKE_R * (1f + sin(a * 3f) * 0.07f + cos(a * 5f) * 0.04f)
   }
 
   var on = false
@@ -46,6 +58,8 @@ class DinoWorld(private val activity: AppSystemActivity) {
   var center = Vector3(0f)
     private set
   private var rot = Quaternion()
+  private var fwdW = Vector3(0f, 0f, 1f)
+  private var rightW = Vector3(1f, 0f, 0f)
   private var sky: Entity? = null
   private var land: Entity? = null
 
@@ -80,6 +94,8 @@ class DinoWorld(private val activity: AppSystemActivity) {
     ensureCreated()
     center = Vector3(user.x, floorY, user.z)
     rot = Quaternion.lookRotationAroundY(Vector3(forward.x, 0f, forward.z).normalize())
+    fwdW = rot.times(Vector3(0f, 0f, 1f))
+    rightW = rot.times(Vector3(1f, 0f, 0f))
     land?.setComponent(Transform(Pose(center, rot)))
     sky?.setComponent(Transform(Pose(center)))
     on = true
@@ -111,6 +127,38 @@ class DinoWorld(private val activity: AppSystemActivity) {
   /** 场景里的坐标 → 世界坐标 */
   fun toWorld(local: Vector3): Vector3 = center + rot.times(local)
 
+  /** 世界坐标 → 场景坐标（只算水平方向） */
+  fun toLocal(w: Vector3): Vector3 {
+    val dx = w.x - center.x
+    val dz = w.z - center.z
+    return Vector3(dx * rightW.x + dz * rightW.z, 0f, dx * fwdW.x + dz * fwdW.z)
+  }
+
   val lake: Vector3
     get() = toWorld(LAKE_LOCAL)
+
+  /** 河道中心线（世界坐标） */
+  val river: List<Vector3>
+    get() = RIVER_LOCAL.map { toWorld(it) }
+
+  /** 到水边的距离（米，世界坐标 x,z）：<0 = 在水里（湖或河），>0 = 在岸上 */
+  fun waterDist(x: Float, z: Float): Float {
+    val l = toLocal(Vector3(x, 0f, z))
+    val dx = l.x - LAKE_LOCAL.x
+    val dz = l.z - LAKE_LOCAL.z
+    val lakeD = sqrt(dx * dx + dz * dz) - lakeEdge(atan2(dx, dz))
+    var best = 1e9f
+    for (i in 0 until RIVER_LOCAL.size - 1) {
+      val a = RIVER_LOCAL[i]
+      val b = RIVER_LOCAL[i + 1]
+      val ex = b.x - a.x
+      val ez = b.z - a.z
+      val t = (((l.x - a.x) * ex + (l.z - a.z) * ez) / (ex * ex + ez * ez)).coerceIn(0f, 1f)
+      val px = a.x + ex * t - l.x
+      val pz = a.z + ez * t - l.z
+      best = min(best, sqrt(px * px + pz * pz))
+    }
+    val riverD = best - RIVER_HW * (1f + 0.15f * sin(l.x * 0.11f + l.z * 0.07f))
+    return min(lakeD, riverD)
+  }
 }

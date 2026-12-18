@@ -75,6 +75,8 @@ data class DinoSpecies(
     val carnivore: Boolean = false,
     /** 会飞（翼龙）：在天上盘旋，animWalk = 飞行动画 */
     val flyer: Boolean = false,
+    /** 会游泳（沧龙、皮氏吐龙）：在湖里、河里游，animWalk = 游泳动画；模型原点在身体中间（不是脚下），modelTop = 背到原点的高度 */
+    val swimmer: Boolean = false,
     /** 吃东西的动画编号（生态模式里植食恐龙低头吃植物）；-1 = 没有 */
     val animEat: Int = 2,
     /** 动画时长（秒）：走路一个循环、吼叫一次（从模型文件读出来的） */
@@ -84,6 +86,10 @@ data class DinoSpecies(
   /** 不带骨骼动画的静态模型（展台上的小恐龙用），在 assets/models/dinos/static/ 下 */
   val staticModel: String
     get() = model.replace("models/dinos/", "models/dinos/static/")
+
+  /** 不在地上走的（飞的、游的）：不和陆地恐龙互相避让，不显示比例尺 */
+  val airOrWater: Boolean
+    get() = flyer || swimmer
 
   /** 真实大小时的缩放比例 */
   val realScale: Float
@@ -677,8 +683,111 @@ object DinoCatalog {
           color = 0xFF8A6AA0.toInt(),
       )
 
-  /** 展台第一排（白垩纪/侏罗纪的明星恐龙） */
-  val ROW1 = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR)
+  // ---- 水里的史前爬行动物（远古世界里在湖里、河里游）----
+  val MOSASAURUS =
+      DinoSpecies(
+          id = "mosasaurus",
+          nameZh = "沧龙",
+          nameEn = "Mosasaurus",
+          scientific = "Mosasaurus hoffmannii",
+          model = "models/dinos/mosasaurus.glb",
+          animIdle = 0,
+          animWalk = 1,
+          animRun = 1,
+          animRoar = 2,
+          // 模型原点在身体中间：长 13 米，背比原点高约 1 米
+          modelLength = 13.0f,
+          modelTop = 0.99f,
+          modelHip = 0f,
+          modelWidth = 4.04f,
+          modelFront = 6.50f,
+          modelBack = 6.50f,
+          lengthM = 13f,
+          lengthText = "约 12～13 米",
+          weightText = "约 10 吨以上",
+          eraZh = "白垩纪晚期，约 8200 万～6600 万年前",
+          eraEn = "Late Cretaceous, about 82–66 million years ago",
+          placeZh = "欧洲、北美洲等地的海洋",
+          dietZh = "吃肉（鱼、乌贼、海龟，甚至别的海洋爬行动物）",
+          dietEn = "Carnivore (fish, squid, turtles, even other sea reptiles)",
+          factsZh =
+              listOf(
+                  "沧龙不是恐龙！它是生活在大海里的爬行动物，和蜥蜴、蛇是远亲。",
+                  "它的嘴巴上面还长着一排额外的牙齿，能把猎物一点点往喉咙里送。",
+                  "沧龙宝宝是直接生出来的，不是从蛋里孵出来的。（这里为了让你看清楚，让它在湖里游，其实它住在海里。）",
+              ),
+          factsEn =
+              listOf(
+                  "Mosasaurus was not a dinosaur! It was a sea reptile, related to lizards and snakes.",
+                  "It had an extra row of teeth on the roof of its mouth to pull prey down its throat.",
+                  "Baby mosasaurs were born live, not hatched from eggs. (It really lived in the sea, not a lake.)",
+              ),
+          walkSpeed = 1.8f,
+          roars = listOf(DinoCall("rex_growl1.wav", pitch = 0.7f, volume = 0.9f)),
+          murmurs = listOf(DinoCall("breath.wav", pitch = 0.6f, volume = 0.6f)),
+          heavySteps = false,
+          stepsPerMeter = 0f,
+          color = 0xFF2F4F5F.toInt(),
+          strideSpeed = 1.8f,
+          carnivore = true,
+          swimmer = true,
+          animEat = -1,
+          walkClip = 2.03f,
+          roarClip = 2.03f,
+      )
+
+  val PISTOSAURUS =
+      DinoSpecies(
+          id = "pistosaurus",
+          nameZh = "皮氏吐龙",
+          nameEn = "Pistosaurus",
+          scientific = "Pistosaurus longaevus",
+          model = "models/dinos/pistosaurus.glb",
+          animIdle = 0,
+          animWalk = 1,
+          animRun = 1,
+          animRoar = 2,
+          modelLength = 3.50f,
+          modelTop = 0.33f,
+          modelHip = 0f,
+          modelWidth = 1.69f,
+          modelFront = 1.75f,
+          modelBack = 1.75f,
+          lengthM = 3f,
+          lengthText = "约 3 米",
+          weightText = "约 100 公斤",
+          eraZh = "三叠纪中期，约 2 亿 4000 万年前",
+          eraEn = "Middle Triassic, about 240 million years ago",
+          placeZh = "欧洲（德国、法国）",
+          dietZh = "吃鱼",
+          dietEn = "Fish-eater",
+          factsZh =
+              listOf(
+                  "皮氏吐龙也不是恐龙，它是会游泳的爬行动物，比霸王龙早了 1 亿 7000 万年。",
+                  "它用四只像船桨一样的鳍划水，长长的脖子一伸就能叼住小鱼。",
+                  "后来那些脖子超长的蛇颈龙，就是它的亲戚。",
+              ),
+          factsEn =
+              listOf(
+                  "Pistosaurus was a swimming reptile, not a dinosaur, 170 million years before T. rex.",
+                  "It paddled with four flippers and snapped up fish with its long neck.",
+                  "The famous long-necked plesiosaurs were its relatives.",
+              ),
+          walkSpeed = 1.3f,
+          roars = listOf(DinoCall("raptor_call1.wav", pitch = 0.8f, volume = 0.7f)),
+          murmurs = listOf(DinoCall("breath.wav", pitch = 1.1f, volume = 0.5f)),
+          heavySteps = false,
+          stepsPerMeter = 0f,
+          color = 0xFF3A5F6A.toInt(),
+          strideSpeed = 1.5f,
+          swimmer = true,
+          animEat = -1,
+          walkClip = 2.03f,
+          roarClip = 2.03f,
+      )
+
+  /** 展台第一排：明星恐龙 + 两种水里的爬行动物 */
+  val ROW1 = listOf(TREX, TRICERATOPS, SAUROPOSEIDON, STEGOSAURUS, SAUROPELTA, VELOCIRAPTOR, MOSASAURUS, PISTOSAURUS)
   /** 展台第二排：新加的史前生物 + 两只宝宝 */
   val ROW2 = listOf(SPINOSAURUS, IGUANODON, CARNOTAURUS, PACHYCEPHALOSAURUS, ORNITHOCHEIRUS, TREX_BABY, TRICERATOPS_BABY)
   val ALL = ROW1 + ROW2

@@ -147,8 +147,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     BREAK("休息一下吧！眨眨眼睛，看看远处的东西 20 秒。", "Time for a break! Blink and look at something far away for 20 seconds."),
     OVER("今天的恐龙博物馆就逛到这里啦！摘下头显，休息一下眼睛吧。", "That's all for today! Take off the headset and rest your eyes."),
     WORLD(
-        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞。用手碰展台上的小模型，还能再叫来一只。",
-        "Welcome to 100 million years ago! Look around – dinosaurs are roaming and pterosaurs are flying. Touch a model to call one more.",
+        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞，湖里和河里还有沧龙在游。用手碰展台上的小模型，还能再叫来一只。",
+        "Welcome to 100 million years ago! Look around – dinosaurs are roaming, pterosaurs are flying and sea reptiles swim in the lake. Touch a model to call one more.",
     ),
     CAREFUL("小心！前面有真实的墙或家具，先切回客厅画面。往房间中间走一走就能回到远古世界。", "Careful! A real wall or furniture is near. Step back to the middle of the room to return."),
   }
@@ -442,7 +442,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun miniCenter(i: Int): Vector3 {
     val s = minis[i].first
-    return miniPos(i) + UP * (s.modelTop * miniLen(s) / s.modelLength * 0.5f)
+    // 游泳的模型原点在身体中间（抬高了 modelTop 放在展台上），其他的原点在脚底
+    return miniPos(i) + UP * (s.modelTop * miniLen(s) / s.modelLength * (if (s.swimmer) 1f else 0.5f))
   }
 
   private fun btnPos(slot: Int): Vector3 =
@@ -475,7 +476,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val look = (side * 0.8f + toUser * 0.6f).normalize()
       val sel = s == selected
       val sc = miniLen(s) / s.modelLength * (if (sel) 1.15f else 1f) * (if (i == hoverMini) 1.3f else 1f)
-      e.setComponent(Transform(Pose(p, Quaternion.lookRotationAroundY(look))))
+      val lift = if (s.swimmer) UP * (s.modelTop * sc) else Vector3(0f)
+      e.setComponent(Transform(Pose(p + lift, Quaternion.lookRotationAroundY(look))))
       e.setComponent(Scale(Vector3(sc)))
       val t = tags[i]
       t.show(true)
@@ -681,6 +683,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private fun scaleFor(s: DinoSpecies): Float {
     // 翼龙在客厅里：翼展缩到约 1.4 米，免得翅膀穿墙
     if (s.flyer && !world.on) return min(s.realScale, 1.4f / s.modelWidth)
+    // 沧龙、皮氏吐龙在客厅里：缩到 1.8 米长，在孩子身边的半空中游
+    if (s.swimmer && !world.on) return min(s.realScale, 1.8f / s.modelLength)
     if (realSize || world.on) return s.realScale
     // 房间大小：最高不超过 1.6 米、最长不超过 3.5 米（小的保持真实大小）
     val roomH = (room.ceilingY - room.floorY - 0.4f).coerceIn(1.2f, 1.6f)
@@ -727,7 +731,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val spot = user + f * ((if (half * 2f < 3f) 1.2f else 1.8f) + front)
       val clash =
           dinos.any {
-            !it.species.flyer && !s.flyer && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + half * 2f) * 0.4f + 0.6f
+            !it.species.airOrWater && !s.airOrWater && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + half * 2f) * 0.4f + 0.6f
           }
       if (!clash) {
         fwd = f
@@ -768,7 +772,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   // ------------------------------------------------------------------ 远古世界
 
-  private fun wildArea(): Dinosaur.WildArea = Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R)
+  private fun wildArea(): Dinosaur.WildArea =
+      Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R, water = { x, z -> world.waterDist(x, z) }, river = world.river)
 
   /** 打开/关闭远古世界。打开时在周围放一群史前生物，关闭时它们都消失、回到客厅 */
   private fun setWorld(on: Boolean, head: Pose) {
@@ -814,6 +819,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
             Spot(DinoCatalog.VELOCIRAPTOR, 2, 8f, 10f, -135f, -100f),
             Spot(DinoCatalog.PACHYCEPHALOSAURUS, 1, 9f, 12f, 55f, 85f),
             Spot(DinoCatalog.ORNITHOCHEIRUS, 2, 0f, 0f, 0f, 360f),
+            // 水里的：出生点不重要，它们自己会游到湖里、河里
+            Spot(DinoCatalog.MOSASAURUS, 1, 0f, 0f, 0f, 360f),
+            Spot(DinoCatalog.PISTOSAURUS, 2, 0f, 0f, 0f, 360f),
         )
     val area = wildArea()
     val c = world.center
@@ -825,8 +833,10 @@ class DinoMuseum(private val activity: AppSystemActivity) {
           val dist = p.dMin + (p.dMax - p.dMin) * kotlin.random.Random.nextFloat()
           spot = world.toWorld(Vector3(sin(Math.toRadians(deg.toDouble()).toFloat()) * dist, 0f, cos(Math.toRadians(deg.toDouble()).toFloat()) * dist))
           val len = p.s.lengthM
-          val clash = dinos.any { !it.species.flyer && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + len) * 0.45f + 1f }
-          if (!clash || p.s.flyer) break
+          val clash =
+              dinos.any { !it.species.airOrWater && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + len) * 0.45f + 1f } ||
+                  world.waterDist(spot.x, spot.z) < len * 0.3f + 1.5f
+          if (!clash || p.s.airOrWater) break
         }
         addWild(p.s, spot, area)
       }
@@ -834,7 +844,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     // 棘龙在湖边
     val lake = world.lake
     val toUser = room.flat(c - lake)
-    addWild(DinoCatalog.SPINOSAURUS, lake + toUser * (DinoWorld.LAKE_R + 4f), area)
+    addWild(DinoCatalog.SPINOSAURUS, lake + toUser * (DinoWorld.LAKE_R * 1.12f + 4f), area)
     // 一只三角龙宝宝跟在孩子身边
     val baby = DinoCatalog.TRICERATOPS_BABY
     val bspot = world.toWorld(Vector3(1.6f, 0f, 2.2f))
@@ -916,7 +926,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun updateRuler(head: Pose, dt: Float, hands: List<Vector3>) {
     val d = current
-    val show = rulerOn && d != null && !d.species.flyer && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.FLEE || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
+    val show = rulerOn && d != null && !d.species.airOrWater && !shelfHidden && (d.state == Dinosaur.State.IDLE || d.state == Dinosaur.State.WANDER || d.state == Dinosaur.State.FLEE || d.state == Dinosaur.State.REACT || d.state == Dinosaur.State.ARRIVE_ROAR)
     if (!show) {
       ruler?.show(false)
       youMark.show(false)

@@ -107,11 +107,25 @@ function horsetail(p, size) { const n = 8 + Math.floor(rnd() * 6); for (let i = 
 function rock(p, s) { blob(plants, add(p, [0, s * 0.25, 0]), s * R(0.8, 1.3), s * R(0.45, 0.8), s * R(0.8, 1.3), rnd() < 0.6 ? 5 : 6, 0.3, 9, 5, true); }
 
 const polar = (r, a) => [Math.sin(a) * r, 0, Math.cos(a) * r];
-const groundH = (x, z) => { const r = Math.hypot(x, z); if (r < 32) return 0; const t = Math.min(1, (r - 32) / 40); return t * t * (fbm(n2, x * 0.02, z * 0.02, 3) - 0.35) * 8; };
+const baseH = (x, z) => { const r = Math.hypot(x, z); if (r < 32) return 0; const t = Math.min(1, (r - 32) / 40); return t * t * (fbm(n2, x * 0.02, z * 0.02, 3) - 0.35) * 8; };
+// ---------- 水：一个大湖 + 一条从远处流进湖里的河（和 DinoWorld.kt 里的坐标一致）----------
+const LAKE = [-30, 0, 40], LAKE_R = 17;
+const RIVER = [[52, -64], [32, -36], [19, -12], [13, 8], [4, 25], [-14, 38]], RIVER_HW = 3.5;
+const lakeEdge = (a) => LAKE_R * (1 + Math.sin(a * 3) * 0.07 + Math.cos(a * 5) * 0.04);
+function riverDist(x, z) { let best = 1e9;
+  for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const dx = bx - ax, dz = bz - az; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t)); }
+  return best - RIVER_HW * (1 + 0.15 * Math.sin(x * 0.11 + z * 0.07)); }
+const lakeDist = (x, z) => { const dx = x - LAKE[0], dz = z - LAKE[2]; return Math.hypot(dx, dz) - lakeEdge(Math.atan2(dx, dz)); };
+const waterDist = (x, z) => Math.min(lakeDist(x, z), riverDist(x, z));
+const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const groundH = (x, z) => { const d = waterDist(x, z); const base = baseH(x, z) * sstep(1, 10, d);
+  if (d > 0.6) return base;
+  // 岸边缓坡 → 河床 1.4 米深、湖底最深 3.5 米
+  const lakeD = lakeDist(x, z), deep = lakeD < riverDist(x, z) ? Math.min(3.5, 0.4 + -lakeD * 0.35) : 1.4;
+  return base - deep * sstep(0.6, -2.5, d); };
 const onGround = (p) => [p[0], groundH(p[0], p[2]) - 0.02, p[2]];
 // 湖：在左前方
-const LAKE = [-24, 0, 30], LAKE_R = 11;
-const inLake = (p, m = 0) => Math.hypot(p[0] - LAKE[0], p[2] - LAKE[2]) < LAKE_R + m;
+const inLake = (p, m = 0) => waterDist(p[0], p[2]) < m;
 const place = (rmin, rmax, cnt, fn) => { let k = 0, guard = 0; while (k < cnt && guard++ < cnt * 20) { const r = Math.sqrt(R(rmin * rmin, rmax * rmax)); const p = onGround(polar(r, R(0, Math.PI * 2))); if (inLake(p, 1.5)) continue; fn(p, r); k++; } };
 // 孩子身边 4 米内空着；5～30 米是恐龙活动的地方，只放低矮植物
 place(4.5, 30, 200, (p) => fern(p, R(0.5, 1.3)));
@@ -123,7 +137,11 @@ place(18, 70, 34, (p) => treeFern(p, R(1.0, 1.5)));
 place(34, 140, 48, (p) => araucaria(p, R(16, 32)));
 place(30, 120, 20, (p) => rock(p, R(1.5, 4)));
 // 湖边的木贼和蕨
-for (let i = 0; i < 22; i++) { const a = R(0, Math.PI * 2); const p = onGround([LAKE[0] + Math.sin(a) * (LAKE_R + R(0.5, 2.5)), 0, LAKE[2] + Math.cos(a) * (LAKE_R + R(0.5, 2.5))]); if (rnd() < 0.6) horsetail(p, R(1, 1.5)); else fern(p, R(0.8, 1.4)); }
+for (let i = 0; i < 40; i++) { const a = R(0, Math.PI * 2); const r = lakeEdge(a) + R(0.8, 3); const p = onGround([LAKE[0] + Math.sin(a) * r, 0, LAKE[2] + Math.cos(a) * r]); if (rnd() < 0.6) horsetail(p, R(1, 1.6)); else fern(p, R(0.8, 1.5)); }
+// 河岸：木贼、蕨类、岩石
+for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const len = Math.hypot(bx - ax, bz - az); const nx = -(bz - az) / len, nz = (bx - ax) / len;
+  for (let k = 0; k < len / 2.2; k++) { const t = rnd(); const side = rnd() < 0.5 ? -1 : 1; const off = RIVER_HW + R(0.8, 3.5); const p = onGround([ax + (bx - ax) * t + nx * off * side, 0, az + (bz - az) * t + nz * off * side]);
+    if (waterDist(p[0], p[2]) < 0.6 || Math.hypot(p[0], p[2]) < 4.5) continue; const u = rnd(); if (u < 0.45) horsetail(p, R(1, 1.5)); else if (u < 0.85) fern(p, R(0.7, 1.4)); else rock(p, R(0.3, 0.9)); } }
 // 火山（正前方偏右，很远）+ 烟柱
 const VOL = polar(520, 0.35); const volH = 170, volR = 190;
 { const g = plants; const segs = 28, rings = 6; const idx = [];
@@ -142,26 +160,62 @@ const hills = new Geo();
     inner.push(hills.v(P0, nrm, [0.5, 0.5])); peak.push(hills.v(P1, nrm, [0.5, 0.5])); outer.push(hills.v(P2, [0, 1, 0], [0.5, 0.5])); }
   for (let s = 0; s < segs; s++) { hills.tri(inner[s], peak[s + 1], peak[s]); hills.tri(inner[s], inner[s + 1], peak[s + 1]); hills.tri(peak[s], outer[s + 1], outer[s]); hills.tri(peak[s], peak[s + 1], outer[s + 1]); }
 }
-// 地面：极坐标网格，半径 340 米
+// 地面：极坐标网格（60 米以内每 1.25 米一圈、256 份，河岸和湖岸才够圆滑），半径 430 米
 const ground = new Geo();
-{ const ringsR = [0, 2, 4, 6, 9, 12, 16, 20, 25, 30, 36, 44, 54, 66, 80, 100, 125, 155, 190, 230, 280, 340, 430]; const segs = 72; const idx = [];
-  for (const r of ringsR) { const row = []; for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const p = polar(r, a); p[1] = groundH(p[0], p[2]) - (inLake(p, -1) ? 0.6 : 0);
-      const e = 0.5; const nx = (groundH(p[0] - e, p[2]) - groundH(p[0] + e, p[2])) / (2 * e), nz = (groundH(p[0], p[2] - e) - groundH(p[0], p[2] + e)) / (2 * e);
-      row.push(ground.v(p, norm([nx, 1, nz]), [p[0] / 3, p[2] / 3])); } idx.push(row); if (r === 0) break; }
-  // 中心点 + 环
-  const center = idx[0][0]; idx.length = 0; const rows = [];
-  for (const r of ringsR.slice(1)) { const row = []; for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const p = polar(r, a); p[1] = groundH(p[0], p[2]);
-      const e = 0.5; const nx = (groundH(p[0] - e, p[2]) - groundH(p[0] + e, p[2])) / (2 * e), nz = (groundH(p[0], p[2] - e) - groundH(p[0], p[2] + e)) / (2 * e);
-      row.push(ground.v(p, norm([nx, 1, nz]), [p[0] / 7, p[2] / 7])); } rows.push(row); }
+{ const ringsR = []; for (let r = 1.25; r <= 60; r += 1.25) ringsR.push(r); ringsR.push(66, 74, 84, 96, 110, 125, 145, 170, 200, 240, 290, 350, 430); const segs = 256;
+  const gv = (p) => { const e = 0.4; const nx = (groundH(p[0] - e, p[2]) - groundH(p[0] + e, p[2])) / (2 * e), nz = (groundH(p[0], p[2] - e) - groundH(p[0], p[2] + e)) / (2 * e);
+    return ground.v(p, norm([nx, 1, nz]), [p[0] / 7, p[2] / 7]); };
+  const center = gv([0, 0, 0]); const rows = [];
+  for (const r of ringsR) { const row = []; for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const p = polar(r, a); p[1] = groundH(p[0], p[2]); row.push(gv(p)); } rows.push(row); }
   for (let s = 0; s < segs; s++) ground.tri(center, rows[0][s], rows[0][(s + 1) % segs]);
   for (let k = 0; k < rows.length - 1; k++) for (let s = 0; s < segs; s++) { const a = rows[k][s], b = rows[k][(s + 1) % segs], c = rows[k + 1][(s + 1) % segs], d = rows[k + 1][s]; ground.tri(a, c, b); ground.tri(a, d, c); }
 }
-// 湖面
+// 水面：湖（扇形）+ 河（沿河道的带子），y = 0
 const water = new Geo();
-{ const segs = 40; const c = water.v([LAKE[0], 0.04, LAKE[2]], [0, 1, 0], [0.5, 0.5]); const ring = [];
-  for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const rr = LAKE_R * (1 + Math.sin(a * 3) * 0.08 + Math.cos(a * 5) * 0.05); ring.push(water.v([LAKE[0] + Math.sin(a) * rr, 0.04, LAKE[2] + Math.cos(a) * rr], [0, 1, 0], [0.5, 0.5])); }
-  for (let s = 0; s < segs; s++) water.tri(c, ring[s], ring[(s + 1) % segs]); }
-
+{ const segs = 96; const c = water.v([LAKE[0], 0, LAKE[2]], [0, 1, 0], [LAKE[0] / 9, LAKE[2] / 9]); const ring = [];
+  for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const rr = lakeEdge(a) + 0.8; { const X = LAKE[0] + Math.sin(a) * rr, Z = LAKE[2] + Math.cos(a) * rr; ring.push(water.v([X, 0, Z], [0, 1, 0], [X / 9, Z / 9])); } }
+  for (let s = 0; s < segs; s++) water.tri(c, ring[(s + 1) % segs], ring[s]);
+  // 河：每 1 米一段
+  const pts = []; for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const n = Math.ceil(Math.hypot(bx - ax, bz - az)); for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
+  pts.push(RIVER[RIVER.length - 1]); let prev = null;
+  for (let i = 0; i < pts.length; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]; const len = Math.hypot(b[0] - a[0], b[1] - a[1]); const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len;
+    const hw = RIVER_HW * (1 + 0.15 * Math.sin(pts[i][0] * 0.11 + pts[i][1] * 0.07)) + 1.0;
+    const LX = pts[i][0] + nx * hw, LZ = pts[i][1] + nz * hw, RX = pts[i][0] - nx * hw, RZ = pts[i][1] - nz * hw;
+    const l = water.v([LX, 0, LZ], [0, 1, 0], [LX / 9, LZ / 9]), r = water.v([RX, 0, RZ], [0, 1, 0], [RX / 9, RZ / 9]);
+    if (prev) { water.tri(prev[0], prev[1], r); water.tri(prev[0], r, l); } prev = [l, r]; }
+}
+// 岸边：一圈湿泥 + 碎石的带子（贴着地面，向陆地一侧渐隐），让水和草地之间有自然过渡
+const shore = new Geo(); const bad = new Set();
+function shoreStrip(path, closed, other) { // path: [{x,z,nx,nz,hw}]，n 指向陆地
+  const rowsV = [0, 0.35, 0.7, 1]; let prev = null, u = 0;
+  const n = path.length;
+  for (let i = 0; i <= (closed ? n : n - 1); i++) { const q = path[i % n]; if (i > 0) { const a = path[(i - 1) % n]; u += Math.hypot(q.x - a.x, q.z - a.z) / 4; }
+    const row = rowsV.map(v => { const off = q.hw - 0.4 + v * 3.2; const x = q.x + q.nx * off, z = q.z + q.nz * off; const id = shore.v([x, Math.max(groundH(x, z), -0.25) + 0.035, z], [0, 1, 0], [u, v]); if (other(x, z) < 0.5) bad.add(id); return id; });
+    const ok = (...ids) => ids.every(id => !bad.has(id));
+    if (prev) for (let k = 0; k < rowsV.length - 1; k++) { if (ok(prev[k], row[k + 1], row[k])) shore.tri(prev[k], row[k + 1], row[k]); if (ok(prev[k], prev[k + 1], row[k + 1])) shore.tri(prev[k], prev[k + 1], row[k + 1]); }
+    prev = row; } }
+{ const segs = 220, lp = []; for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; lp.push({ x: LAKE[0], z: LAKE[2], nx: Math.sin(a), nz: Math.cos(a), hw: lakeEdge(a) }); }
+  shoreStrip(lp, true, riverDist);
+  const pts = []; for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const n = Math.ceil(Math.hypot(bx - ax, bz - az)); for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
+  for (const side of [1, -1]) { const rp = [];
+    for (let i = 0; i < pts.length; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]; const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const nx = -(b[1] - a[1]) / len * side, nz = (b[0] - a[0]) / len * side; const hw = RIVER_HW * (1 + 0.15 * Math.sin(pts[i][0] * 0.11 + pts[i][1] * 0.07));
+      if (lakeDist(pts[i][0], pts[i][1]) < 2) break; rp.push({ x: pts[i][0], z: pts[i][1], nx, nz, hw }); }
+    shoreStrip(rp, false, lakeDist); } }
+// 岸边贴图（PNG 带透明度）：u 沿岸平铺，v=0 水边、v=1 草地（透明）
+const shoreTex = (() => { const W = 256, H = 128; const png = new PNG({ width: W, height: H });
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = y / (H - 1), u = x / W;
+    const n = pfbm(p1, u * 16, v * 8, 16, 4), peb = p2(u * 64, v * 32, 64), fine = p3(u * 128, v * 64, 128);
+    const wet = 1 - sstep(0.05, 0.55, v);
+    let c = mix([118, 100, 74], [84, 70, 52], n); c = mix(c, [52, 44, 34], wet * 0.75);
+    if (peb > 0.72) c = mix(c, [150, 145, 132], Math.min(1, (peb - 0.72) * 6) * (0.4 + 0.6 * fine));
+    const edge = 0.8 + 0.35 * (n - 0.5); const a = 1 - sstep(edge - 0.35, edge, v);
+    const i = (y * W + x) * 4; png.data[i] = cl(c[0] * (0.9 + fine * 0.2)); png.data[i + 1] = cl(c[1] * (0.9 + fine * 0.2)); png.data[i + 2] = cl(c[2] * (0.9 + fine * 0.2)); png.data[i + 3] = cl(a * 255); }
+  return new Uint8Array(PNG.sync.write(png)); })();
+// 水面贴图：天空倒影的青蓝色 + 细小波纹（可平铺）
+const waterTex = jpg(256, 256, (x, y) => { const u = x / 256, v = y / 256;
+  const r1 = pfbm(p1, u * 8, v * 2, 8, 4), r2 = pfbm(p2, u * 3, v * 12, 3, 3); const t = Math.pow(Math.max(0, r1 * 0.6 + r2 * 0.6 - 0.35), 1.6);
+  return mix([46, 82, 92], [170, 196, 205], Math.min(1, t * 1.8)); });
 // ---------- 写 glTF ----------
 const doc = new Document(); const buf = doc.createBuffer();
 const tex = (bytes, name) => doc.createTexture(name).setImage(bytes).setMimeType('image/jpeg');
@@ -169,7 +223,10 @@ const gTex = tex(groundTex, 'ground'), aTex = tex(atlasTex, 'atlas');
 const mGround = doc.createMaterial('ground').setBaseColorTexture(gTex).setRoughnessFactor(1).setMetallicFactor(0);
 const mPlant = doc.createMaterial('plants').setBaseColorTexture(aTex).setRoughnessFactor(0.92).setMetallicFactor(0).setDoubleSided(true);
 const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.30, 0.38, 0.36, 1]).setRoughnessFactor(1).setMetallicFactor(0);
-const mWater = doc.createMaterial('water').setBaseColorFactor([0.10, 0.22, 0.24, 1]).setRoughnessFactor(0.12).setMetallicFactor(0);
+const wTex = tex(waterTex, 'water'), sTex = doc.createTexture('shore').setImage(shoreTex).setMimeType('image/png');
+const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.85, 0.95, 1.0, 0.80]).setEmissiveTexture(wTex).setEmissiveFactor([0.30, 0.34, 0.36])
+  .setAlphaMode('BLEND').setRoughnessFactor(0.08).setMetallicFactor(0).setDoubleSided(true);
+const mShore = doc.createMaterial('shore').setBaseColorTexture(sTex).setAlphaMode('BLEND').setRoughnessFactor(0.85).setMetallicFactor(0);
 const scene = doc.createScene('world'); const root = doc.createNode('prehistoric'); scene.addChild(root);
 let tris = 0;
 // 每个网格最多 65000 个顶点、用 16 位索引（头显上的加载器对超大网格不友好）
@@ -183,7 +240,7 @@ function chunks(g) { const out = []; let cur = null, map = null;
 // 和恐龙模型一样的结构：一个节点、一个网格，里面放多个 primitive
 const worldMesh = doc.createMesh('prehistoric');
 root.setMesh(worldMesh);
-for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['water', water, mWater]]) {
+for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['shore', shore, mShore], ['water', water, mWater]]) {
   chunks(g0).forEach((g, ci) => {
     const prim = doc.createPrimitive().setMaterial(mat)
       .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(g.p)).setBuffer(buf))

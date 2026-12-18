@@ -39,12 +39,14 @@ class DinoWorld(private val activity: AppSystemActivity) {
     /** 天空球半径（米）：比最远的山和火山（约 710 米）还远 */
     private const val SKY_R = 900f
     /** 湖在场景里的位置和半径（和 tools/world/gen.mjs 里的 LAKE、LAKE_R 一致） */
-    private val LAKE_LOCAL = Vector3(-30f, 0f, 40f)
-    const val LAKE_R = 17f
+    private val LAKE_LOCAL = Vector3(-20f, 0f, 26f)
+    const val LAKE_R = 14f
     /** 河道中心线（场景坐标 x,z；从远处流进湖里），半宽 3.5 米；和 gen.mjs 里的 RIVER 一致 */
     private val RIVER_LOCAL =
-        listOf(Vector3(52f, 0f, -64f), Vector3(32f, 0f, -36f), Vector3(19f, 0f, -12f), Vector3(13f, 0f, 8f), Vector3(4f, 0f, 25f), Vector3(-14f, 0f, 38f))
+        listOf(Vector3(52f, 0f, -64f), Vector3(32f, 0f, -36f), Vector3(19f, 0f, -12f), Vector3(13f, 0f, 8f), Vector3(3f, 0f, 18f), Vector3(-8f, 0f, 25f))
     const val RIVER_HW = 3.5f
+    /** "走一走"能去的地方（场景坐标）：起点、湖边、河边；和 gen.mjs 的 SPOTS 一致（那里周围不放植物） */
+    val SPOTS = listOf(Vector3(0f, 0f, 0f), Vector3(-20f, 0f, 8f), Vector3(22f, 0f, -2f))
 
     /** 湖岸不是正圆：和 gen.mjs 的 lakeEdge 一样稍微起伏 */
     fun lakeEdge(a: Float): Float = LAKE_R * (1f + sin(a * 3f) * 0.07f + cos(a * 5f) * 0.04f)
@@ -108,6 +110,14 @@ class DinoWorld(private val activity: AppSystemActivity) {
     on = false
     peeking = false
     applyVisible()
+  }
+
+  /** 整个远古世界平移 d（"走一走"：把要去的地方挪到孩子脚下） */
+  fun shift(d: Vector3) {
+    if (!on) return
+    center = center + d
+    land?.setComponent(Transform(Pose(center, rot)))
+    sky?.setComponent(Transform(Pose(center)))
   }
 
   /** 孩子离墙/家具太近时暂时切回透视 */

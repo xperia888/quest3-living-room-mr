@@ -118,8 +118,10 @@ function rock(p, s) { blob(plants, add(p, [0, s * 0.25, 0]), s * R(0.8, 1.3), s 
 const polar = (r, a) => [Math.sin(a) * r, 0, Math.cos(a) * r];
 const baseH = (x, z) => { const r = Math.hypot(x, z); if (r < 32) return 0; const t = Math.min(1, (r - 32) / 40); return t * t * (fbm(n2, x * 0.02, z * 0.02, 3) - 0.35) * 8; };
 // ---------- 水：一个大湖 + 一条从远处流进湖里的河（和 DinoWorld.kt 里的坐标一致）----------
-const LAKE = [-30, 0, 40], LAKE_R = 17;
-const RIVER = [[52, -64], [32, -36], [19, -12], [13, 8], [4, 25], [-14, 38]], RIVER_HW = 3.5;
+const LAKE = [-20, 0, 26], LAKE_R = 14;
+const RIVER = [[52, -64], [32, -36], [19, -12], [13, 8], [3, 18], [-8, 25]], RIVER_HW = 3.5;
+// "走一走"能去的地方（和 DinoWorld.kt 的 SPOTS 一致）：起点、湖边、河边；这些地方周围 3.5 米不放植物
+const SPOTS = [[0, 0], [-20, 8], [22, -2]];
 const lakeEdge = (a) => LAKE_R * (1 + Math.sin(a * 3) * 0.07 + Math.cos(a * 5) * 0.04);
 function riverDist(x, z) { let best = 1e9;
   for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const dx = bx - ax, dz = bz - az; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t)); }
@@ -135,15 +137,16 @@ const groundH = (x, z) => { const d = waterDist(x, z); const base = baseH(x, z) 
 const onGround = (p) => [p[0], groundH(p[0], p[2]) - 0.02, p[2]];
 // 湖：在左前方
 const inLake = (p, m = 0) => waterDist(p[0], p[2]) < m;
-const place = (rmin, rmax, cnt, fn) => { let k = 0, guard = 0; while (k < cnt && guard++ < cnt * 20) { const r = Math.sqrt(R(rmin * rmin, rmax * rmax)); const p = onGround(polar(r, R(0, Math.PI * 2))); if (inLake(p, 1.5)) continue; fn(p, r); k++; } };
+const nearSpot = (p, m) => SPOTS.some(([x, z]) => Math.hypot(p[0] - x, p[2] - z) < m);
+const place = (rmin, rmax, cnt, fn) => { let k = 0, guard = 0; while (k < cnt && guard++ < cnt * 20) { const r = Math.sqrt(R(rmin * rmin, rmax * rmax)); const p = onGround(polar(r, R(0, Math.PI * 2))); if (inLake(p, 1.5) || nearSpot(p, 3.5)) continue; fn(p, r); k++; } };
 // ---------- Poly Haven 实景零件：按材质合并成大网格 ----------
 const PH = JSON.parse(fs.readFileSync(PH_DIR + '/ph.json', 'utf8'));
 const phGeos = new Map();
 const phG = (key, diff, nor, kind) => { let e = phGeos.get(key); if (!e) { e = { g: new Geo(), diff, nor, kind }; phGeos.set(key, e); } return e.g; };
 let phTris = 0;
-function ph(id0, p, scale, vi = -1, yaw = R(0, Math.PI * 2)) {
-  // 20 米以外用减面更多的版本（_lo）
-  const id = Math.hypot(p[0], p[2]) > 20 && PH[id0 + '_lo'] ? id0 + '_lo' : id0;
+function ph(id0, p, scale, vi = -1, yaw = R(0, Math.PI * 2), lo = false) {
+  // 离任何一个"走一走"的地方 20 米以外用减面更多的版本（_lo）
+  const id = (lo || !nearSpot(p, 20)) && PH[id0 + '_lo'] ? id0 + '_lo' : id0;
   const vs = PH[id]; const v = vs[vi >= 0 ? vi % vs.length : Math.floor(rnd() * vs.length)];
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const tf = (x, y, z) => [p[0] + (x * cy + z * sy) * scale, p[1] + y * scale, p[2] + (-x * sy + z * cy) * scale];
@@ -178,17 +181,20 @@ function leafCards(pts, tf, scale) {
 }
 const phRock = (p, s) => ph(rnd() < 0.5 ? 'rock_moss_set_01' : 'rock_moss_set_02', [p[0], p[1] - 0.08 * s, p[2]], s);
 const phFern = (p, s) => ph('fern_02', p, s);
-const phReeds = (p, s) => ph(rnd() < 0.5 ? 'grass_medium_01' : 'grass_medium_02', p, s);
+const phReeds = (p, s) => ph(rnd() < 0.5 ? 'grass_medium_01' : 'grass_medium_02', p, s, -1, R(0, Math.PI * 2), true);
 const phTree = (p, s) => ph(['island_tree_01', 'island_tree_02', 'island_tree_03'][Math.floor(rnd() * 3)], p, s);
 // 孩子身边 4 米内空着；5～30 米是恐龙活动的地方，只放低矮植物和石头
-place(4.5, 30, 90, (p) => phFern(p, R(2.2, 3.6)));          // 鸟巢蕨一类的大叶蕨（真实素材放大到 0.7～1.5 米）
-place(5, 30, 70, (p) => phReeds(p, R(3.5, 6)));             // 高草丛（像木贼、芦苇）
+place(4.5, 30, 55, (p) => phFern(p, R(1.8, 3.0)));          // 鸟巢蕨一类的大叶蕨（真实素材放大到 0.5～1.3 米，不挡孩子视线）
+place(5, 30, 50, (p) => phReeds(p, R(2.2, 3.6)));           // 草丛
+// 地被：满地真实的小草丛（减面版），盖住地面贴图的平铺感
+place(2.5, 28, 240, (p) => ph(rnd() < 0.5 ? 'grass_medium_01' : 'grass_medium_02', p, R(1.8, 3.2), -1, R(0, 6.28), true));
+for (const [sx, sz] of SPOTS.slice(1)) for (let i = 0; i < 60; i++) { const a = R(0, 6.28), r = R(2.5, 12); const p = onGround([sx + Math.sin(a) * r, 0, sz + Math.cos(a) * r]); if (waterDist(p[0], p[2]) > 0.6) ph(rnd() < 0.5 ? 'grass_medium_01' : 'grass_medium_02', p, R(1.8, 3.2), -1, R(0, 6.28), true); }
 place(6, 30, 10, (p) => cycad(p, R(0.8, 1.4)));
 place(6, 40, 22, (p) => phRock(p, R(0.35, 0.9)));
 place(8, 40, 4, (p) => ph('boulder_01', [p[0], p[1] - 0.1, p[2]], R(0.8, 1.4)));
 place(8, 45, 8, (p) => ph(rnd() < 0.5 ? 'tree_stump_01' : 'dead_tree_trunk', p, R(1.2, 2.2)));
 place(6, 30, 18, (p) => ph(rnd() < 0.6 ? 'shrub_03' : 'shrub_04', p, R(2.5, 4)));
-place(30, 90, 40, (p) => phFern(p, R(3.5, 6)));
+place(30, 90, 40, (p) => ph('fern_02', p, R(3.5, 6), -1, R(0, 6.28), true));
 place(18, 70, 14, (p) => treeFern(p, R(1.0, 1.5)));
 // 大树：真实的树（Poly Haven 岛屿树）放大 2～3.5 倍，像 7～17 米的大树
 place(20, 110, 36, (p) => phTree(p, R(2.0, 3.5)));
@@ -291,7 +297,7 @@ for (const [key, e] of phGeos) {
   phMats.push(['ph_' + key, e.g, m]);
 }
 const mPlant = doc.createMaterial('plants').setBaseColorTexture(aTex).setRoughnessFactor(0.92).setMetallicFactor(0).setDoubleSided(true);
-const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.34, 0.40, 0.47, 1]).setRoughnessFactor(1).setMetallicFactor(0);
+const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.25, 0.31, 0.32, 1]).setRoughnessFactor(1).setMetallicFactor(0);
 const wTex = tex(waterTex, 'water'), sTex = doc.createTexture('shore').setImage(shoreTex).setMimeType('image/png');
 const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.85, 0.95, 1.0, 0.80]).setEmissiveTexture(wTex).setEmissiveFactor([0.30, 0.34, 0.36])
   .setAlphaMode('BLEND').setRoughnessFactor(0.08).setMetallicFactor(0).setDoubleSided(true);

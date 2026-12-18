@@ -48,16 +48,23 @@ class Dinosaur(
 ) {
   /** 远古世界里的活动范围：以 center 为圆心的圆环，另有一个湖（不进湖里） */
   class WildArea(
-      val center: Vector3,
+      var center: Vector3,
       val rMin: Float,
       val rMax: Float,
-      val lake: Vector3?,
+      var lake: Vector3?,
       val lakeR: Float,
       /** 到水边的距离（x,z 世界坐标）：<0 = 在水里；null = 只有那个圆湖 */
       val water: ((Float, Float) -> Float)? = null,
       /** 河道中心线（世界坐标） */
-      val river: List<Vector3> = emptyList(),
-  )
+      var river: List<Vector3> = emptyList(),
+  ) {
+    /** 整个世界平移（"走一走"） */
+    fun shift(d: Vector3) {
+      center = center + d
+      lake = lake?.let { it + d }
+      river = river.map { it + d }
+    }
+  }
 
   enum class State {
     ENTER,
@@ -95,7 +102,7 @@ class Dinosaur(
 
   /** 调试：用不带骨骼动画的静态模型（见 DinoDebug.kt） */
   private val useStatic = DinoDebug.staticDinos
-  private val exitPoint = entrance.start
+  private var exitPoint = entrance.start
   private val wallInward: Vector3? = entrance.inward
   private val path = ArrayDeque<Vector3>()
   private var stateTimer = 0f
@@ -350,6 +357,21 @@ class Dinosaur(
     play(species.animWalk)
     species.murmurs.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
     return true
+  }
+
+  /** 整个远古世界平移 d（"走一走"）：恐龙和它要去的地方一起挪 */
+  fun shift(d: Vector3) {
+    pos = pos + d
+    exitPoint = exitPoint + d
+    homeSpot = homeSpot + d
+    faceTarget = faceTarget?.let { it + d }
+    chargeSpot = chargeSpot?.let { it + d }
+    val ps = path.map { it + d }
+    path.clear()
+    path.addAll(ps)
+    riverPts = null
+    userAnchor = null
+    if (state != State.GONE) entity.setComponent(Transform(Pose(pos, entity.getComponent<Transform>().transform.q)))
   }
 
   /** 让它离开（换恐龙或关闭时） */
@@ -714,11 +736,12 @@ class Dinosaur(
     val curAng = atan2(cur.x, cur.z)
     for (i in 0 until 14) {
       val p: Vector3
-      if (species.id == "spinosaurus" && a.lake != null) {
+      val lk = a.lake
+      if (species.id == "spinosaurus" && lk != null) {
         // 棘龙喜欢在湖边转悠
         val ang = Random.nextFloat() * 2f * PI.toFloat()
         val r = a.lakeR * 1.12f + 1.5f + Random.nextFloat() * 4f
-        p = Vector3(a.lake.x + sin(ang) * r, room.floorY, a.lake.z + cos(ang) * r)
+        p = Vector3(lk.x + sin(ang) * r, room.floorY, lk.z + cos(ang) * r)
       } else {
         val ang = curAng + (Random.nextFloat() * 2f - 1f) * 1.1f
         val r = a.rMin + Random.nextFloat() * (a.rMax - a.rMin)

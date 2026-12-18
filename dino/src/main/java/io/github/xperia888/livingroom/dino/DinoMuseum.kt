@@ -147,9 +147,12 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     BREAK("休息一下吧！眨眨眼睛，看看远处的东西 20 秒。", "Time for a break! Blink and look at something far away for 20 seconds."),
     OVER("今天的恐龙博物馆就逛到这里啦！摘下头显，休息一下眼睛吧。", "That's all for today! Take off the headset and rest your eyes."),
     WORLD(
-        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞，湖里和河里还有沧龙在游。看着一只恐龙招招手，它会走过来。用手碰展台上的小模型，还能再叫来一只。",
+        "欢迎来到一亿年前！转身看看四周，恐龙们正在散步、吃东西，翼龙在天上飞，湖里和河里还有沧龙在游。看着一只恐龙招招手，它会走过来；按\"去湖边\"能一下子走过去。用手碰展台上的小模型，还能再叫来一只。",
         "Welcome to 100 million years ago! Look around – dinosaurs are roaming, pterosaurs are flying and sea reptiles swim in the lake. Wave at a dinosaur and it will come to you. Touch a model to call one more.",
     ),
+    SPOT_LAKE("来到湖边啦！看看水里游的沧龙和皮氏吐龙。", "Welcome to the lake! Look for the swimming sea reptiles."),
+    SPOT_RIVER("来到河边啦！小心别掉进水里哦。", "Welcome to the river bank!"),
+    SPOT_START("回到出发的地方啦。", "Back to where you started."),
     CAREFUL("小心！前面有真实的墙或家具，先切回客厅画面。往房间中间走一走就能回到远古世界。", "Careful! A real wall or furniture is near. Step back to the middle of the room to return."),
   }
 
@@ -177,6 +180,10 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private lateinit var byeBtn: TextQuad
   private lateinit var rulerBtn: TextQuad
   private lateinit var worldBtn: TextQuad
+  /** 远古世界里的"走一走"按钮：一下子走到湖边、河边，再回到起点 */
+  private lateinit var exploreBtn: TextQuad
+  private var spotIdx = 0
+  private var wildAreaCur: Dinosaur.WildArea? = null
   /** 恐龙宝宝被摸头时头上冒出的"开心"牌子 */
   private lateinit var heart: TextQuad
   private var heartTimer = 0f
@@ -260,6 +267,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     byeBtn = TextQuad(uri("btn-bye"), BTN_W, BTN_H, DinoVisuals.button("再见", "Bye-bye", false))
     rulerBtn = TextQuad(uri("btn-ruler"), BTN_W, BTN_H, rulerButtonBitmap())
     worldBtn = TextQuad(uri("btn-world"), BTN_W, BTN_H, worldButtonBitmap())
+    exploreBtn = TextQuad(uri("btn-explore"), BTN_W, BTN_H, exploreButtonBitmap())
     heart = TextQuad(uri("heart"), MARK_W, MARK_H, DinoVisuals.marker("♥ 好开心！ Happy!", Color.argb(235, 220, 70, 120)))
     youMark = TextQuad(uri("mark-you"), MARK_W, MARK_H, DinoVisuals.marker("你", Color.argb(230, 40, 110, 200)))
     handMark = TextQuad(uri("mark-hand"), MARK_W, MARK_H, DinoVisuals.marker("你的手", Color.argb(230, 40, 150, 90)))
@@ -546,6 +554,18 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun byeBtnPos(): Vector3 = btnPos(3)
 
+  /** "走一走"在按钮那一排下面正中间（只在远古世界里出现） */
+  private fun exploreBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * (BTN_DY - 0.075f) - shelfForward() * 0.04f
+
+  private fun exploreButtonBitmap(): Bitmap {
+    val next = (spotIdx + 1) % DinoWorld.SPOTS.size
+    return when (next) {
+      1 -> DinoVisuals.button("去湖边", "To the lake", false)
+      2 -> DinoVisuals.button("去河边", "To the river", false)
+      else -> DinoVisuals.button("回起点", "Back to start", false)
+    }
+  }
+
   private fun worldButtonBitmap(): Bitmap =
       if (world.on) DinoVisuals.button("回到客厅", "Back home", true) else DinoVisuals.button("远古世界", "Ancient world", false)
 
@@ -578,8 +598,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       byeBtn.show(false)
       rulerBtn.show(false)
       worldBtn.show(false)
+      exploreBtn.show(false)
       return
     }
+    exploreBtn.show(world.on)
+    if (world.on) exploreBtn.place(exploreBtnPos(), faceQ)
     worldBtn.show(true)
     worldBtn.place(worldBtnPos(), faceQ)
     sizeBtn.show(true)
@@ -686,6 +709,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     if (current != null && touched("bye", byeBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
       touchCooldown = 1.0f
       dismiss()
+      return
+    }
+    if (world.on && touched("explore", exploreBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
+      touchCooldown = 1.5f
+      explore(head)
       return
     }
     if (touched("world", worldBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
@@ -861,8 +889,37 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   // ------------------------------------------------------------------ 远古世界
 
+  /** 远古世界里所有生物共用一个活动范围（"走一走"时一起平移） */
   private fun wildArea(): Dinosaur.WildArea =
-      Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R, water = { x, z -> world.waterDist(x, z) }, river = world.river)
+      wildAreaCur
+          ?: Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R, water = { x, z -> world.waterDist(x, z) }, river = world.river).also {
+            wildAreaCur = it
+          }
+
+  /**
+   * "走一走"：孩子不用真的走路（房间没那么大），把整个远古世界连同恐龙一起平移，
+   * 让下一个地方（湖边 → 河边 → 起点）来到孩子脚下。
+   */
+  private fun explore(head: Pose) {
+    if (!world.on) return
+    spotIdx = (spotIdx + 1) % DinoWorld.SPOTS.size
+    val target = world.toWorld(DinoWorld.SPOTS[spotIdx])
+    val d = Vector3(head.t.x - target.x, 0f, head.t.z - target.z)
+    world.shift(d)
+    wildAreaCur?.shift(d)
+    for (x in dinos) x.shift(d)
+    for (x in leaving) x.shift(d)
+    exploreBtn.set(exploreButtonBitmap())
+    showMessage(
+        when (spotIdx) {
+          1 -> Msg.SPOT_LAKE
+          2 -> Msg.SPOT_RIVER
+          else -> Msg.SPOT_START
+        },
+        6f,
+    )
+    Log.i(TAG, "explore -> spot $spotIdx shift $d")
+  }
 
   /** 打开/关闭远古世界。打开时在周围放一群史前生物，关闭时它们都消失、回到客厅 */
   private fun setWorld(on: Boolean, head: Pose) {
@@ -877,6 +934,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     refreshTags(old, null)
     card?.show(false)
     cardTimer = 0f
+    wildAreaCur = null
+    spotIdx = 0
+    exploreBtn.set(exploreButtonBitmap())
     val user = Vector3(head.t.x, room.floorY, head.t.z)
     if (on) {
       world.enable(user, room.floorY, room.flat(head.forward()))

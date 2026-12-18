@@ -215,7 +215,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private val visibleState = HashMap<Long, Boolean>()
 
   /** 输入事件计数：实体 id → 抓住 / 靠近它的手的数量 */
-  private val grabCounts = HashMap<Long, Int>()
+  /**
+   * 每个物体现在被哪些"手"（输入源）抓着。按手分别记录：同一只手重复的"抓住"只算一次；
+   * 一只手同一时间只能抓一个东西，抓新的就把它从旧的上面去掉——这样漏掉"松开"事件时不会卡住。
+   */
+  private val grabSources = HashMap<Long, MutableSet<Long>>()
+
+  private fun grabCount(id: Long): Int = grabSources[id]?.size ?: 0
 
   private var layout = SolarLayout.compute(FOLLOW_RADIUS)
   private var center = Vector3(0f)
@@ -278,10 +284,9 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     systemPreps += solarPreps
     for ((list, _) in exoDefs) systemPreps += list.mapIndexed { i, b -> prepPool.submit(Callable { prepare(b, 100 + i) }) }
 
-    val solar = build(solarPreps.map { it.get() }, listOf(layout.sun) + layout.planets + moonLayout())
-    solar.firstOrNull { it.body.id == "moon" }?.parent = solar.firstOrNull { it.body.id == "earth" }
-    systems += listOf(solar, null, null, null)
-    bodies.addAll(solar)
+    // 不再等所有贴图都准备好：太阳先出现，行星准备好一颗就放一颗（见 buildSolarProgress）
+    solarLayouts = listOf(layout.sun) + layout.planets + moonLayout()
+    systems += listOf(null, null, null, null)
 
     note =
         quadEntity("mesh://note", NOTE_W, NOTE_H) {
@@ -355,6 +360,32 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     return pr
   }
 
+  private var solarLayouts: List<PlanetLayout> = emptyList()
+  private var solarReady = false
+
+  /** 按顺序把准备好的太阳系天体放出来（每帧最多 2 个），全部放好后太阳系才算完整 */
+  private fun buildSolarProgress() {
+    if (solarReady) return
+    val preps = systemPreps[0]
+    var built = 0
+    while (bodies.size < preps.size && built < 2 && preps[bodies.size].isDone) {
+      val i = bodies.size
+      val b = build(listOf(preps[i].get()), listOf(solarLayouts[i]))[0]
+      if (b.body.id == "moon") b.parent = bodies.firstOrNull { it.body.id == "earth" }
+      if (hidden) {
+        setVisible(b.entity, false)
+        setGrabEnabled(b.entity, false)
+      }
+      bodies += b
+      built++
+    }
+    if (bodies.size == preps.size) {
+      solarReady = true
+      systems[0] = bodies.toList()
+      Log.i(TAG, "startup: solar system complete at ${(elapsed * 1000).toInt()} ms after first frame")
+    }
+  }
+
   /** 第 idx 个星系还没建好就现在建（要用到时才会走到这里） */
   private fun ensureSystem(idx: Int): List<Body> {
     systems[idx]?.let { return it }
@@ -369,7 +400,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   /** 启动 2 秒后，哪个星系的贴图在后台准备好了，就趁空把它建好（每帧最多一个） */
   private fun buildPendingSystems() {
-    if (elapsed < 2f) return
+    if (elapsed < 2f || !solarReady) return
     for (i in systems.indices) {
       if (systems[i] == null && systemPreps[i].all { it.isDone }) {
         ensureSystem(i)
@@ -577,11 +608,11 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     if (grabEnabled[e.id] == enabled) return
     grabEnabled[e.id] = enabled
     e.setComponent(Grabbable(enabled, GrabbableType.PIVOT_Y))
-    if (!enabled) grabCounts.remove(e.id)
+    if (!enabled) grabSources.remove(e.id)
   }
 
   private fun isGrabbed(e: Entity): Boolean {
-    if ((grabCounts[e.id] ?: 0) > 0) return true
+    if (grabCount(e.id) > 0) return true
     if (e.hasComponent<Grabbable>() && e.getComponent<Grabbable>().isGrabbed) return true
     if (e.hasComponent<IsdkGrabbable>()) return e.getComponent<IsdkGrabbable>().grabState == IsdkGrabState.Grabbed
     return false
@@ -627,7 +658,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   /** 换星系按钮：在把手右边（从你的角度看）；捏住的那一刻换星系，松开后才能再换。 */
   private fun updateSwitcher(head: Pose) {
-    val canUse = !hidden && activeBody == null && !moverHeld && !warp.active
+    val canUse = !hidden && solarReady && activeBody == null && !moverHeld && !warp.active
     val held = canUse && isGrabbed(switcher)
     if (held && !switcherHeld) {
       // 星际穿越：沿着"人 → 星系"的方向冲出去
@@ -722,7 +753,19 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
   // ---------------------------------------------------------------- 外部事件
 
-  fun onGrabEvent(entity: Entity, grabbed: Boolean) = count(grabCounts, entity, grabbed)
+  fun onGrabEvent(entity: Entity, grabbed: Boolean, source: Entity?) {
+    val src = source?.id ?: -1L
+    if (grabbed) {
+      // 这只手如果还"挂"在别的物体上（漏了松开事件），先去掉
+      for ((id, set) in grabSources) if (id != entity.id) set.remove(src)
+      grabSources.getOrPut(entity.id) { HashSet() }.add(src)
+    } else {
+      grabSources[entity.id]?.let { set ->
+        if (!set.remove(src)) set.clear() // 不知道是哪只手松开的：当作全部松开
+      }
+    }
+    grabSources.entries.removeAll { it.value.isEmpty() }
+  }
 
   fun onHoverEvent(entity: Entity, hovering: Boolean) {
     if (hovering) hoverSince[entity.id] = System.currentTimeMillis() else hoverSince.remove(entity.id)
@@ -750,6 +793,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val dt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
     lastNanos = now
     elapsed += dt
+    buildSolarProgress()
+    if (bodies.isEmpty()) return
 
     val head = activity.scene.getViewerPose()
     val headReady = head.t.y > 0.3f || elapsed > 3f
@@ -879,12 +924,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     debugTimer += dt
     if (debugTimer < 5f) return
     debugTimer = 0f
-    Log.i(TAG, "debug center=$center following=$following interact=$interactTimer timeScale=$timeScale grabs=$grabCounts hovers=${hoverSince.keys}")
+    Log.i(TAG, "debug center=$center following=$following interact=$interactTimer timeScale=$timeScale grabs=$grabSources hovers=${hoverSince.keys}")
   }
 
   private fun isHeld(b: Body): Boolean {
     if (hidden) return false
-    if ((grabCounts[b.entity.id] ?: 0) > 0) return true
+    if (grabCount(b.entity.id) > 0) return true
     if (b.entity.hasComponent<Grabbable>() && b.entity.getComponent<Grabbable>().isGrabbed) return true
     if (b.entity.hasComponent<IsdkGrabbable>()) {
       return b.entity.getComponent<IsdkGrabbable>().grabState == IsdkGrabState.Grabbed
@@ -1010,7 +1055,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         } catch (t: Throwable) {
           false
         }
-    val twoHandGrab = (grabCounts[b.entity.id] ?: 0) >= 2
+    val twoHandGrab = grabCount(b.entity.id) >= 2
     val dist =
         try {
           handPos(holding).distanceTo(handPos(other))

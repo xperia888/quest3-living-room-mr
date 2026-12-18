@@ -62,12 +62,12 @@ class MainActivity : AppSystemActivity() {
               ) {
                 val ent = receiver.entity ?: return
                 if (type == PointerEventType.Select.id || type == PointerEventType.Unselect.id) {
-                  Log.i(TAG, "pointer type=$type semantic=$semanticType entity=${ent.id}")
+                  Log.i(TAG, "pointer type=$type semantic=$semanticType entity=${ent.id} source=${sourceOfInput.id}")
                 }
                 if (semanticType != SemanticType.Grab.id) return
                 when (type) {
-                  PointerEventType.Select.id -> solar.onGrabEvent(ent, true)
-                  PointerEventType.Unselect.id -> solar.onGrabEvent(ent, false)
+                  PointerEventType.Select.id -> solar.onGrabEvent(ent, true, sourceOfInput)
+                  PointerEventType.Unselect.id -> solar.onGrabEvent(ent, false, sourceOfInput)
                   PointerEventType.Hover.id -> solar.onHoverEvent(ent, true)
                   PointerEventType.Unhover.id -> solar.onHoverEvent(ent, false)
                 }

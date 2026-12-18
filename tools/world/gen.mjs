@@ -6,6 +6,11 @@ const require = createRequire(import.meta.url);
 const { PNG } = require('/tmp/threechk/node_modules/pngjs');
 const jpeg = require('/tmp/threechk/node_modules/jpeg-js');
 const OUT = process.argv[2] || '/tmp/world/prehistoric.glb';
+const fs = require('fs');
+const sharp = require('/tmp/threechk/node_modules/sharp');
+// Poly Haven 实景素材：先运行 phprep.mjs 生成零件库（PH_DIR），原始素材在 tools/world/polyhaven/（CC0）
+const PH_DIR = process.env.PH_DIR || '/tmp/world/ph';
+const PH_SRC = new URL('./polyhaven/', import.meta.url).pathname;
 
 // ---------- 随机数 / 噪声 ----------
 let seed = 20261217; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -27,17 +32,21 @@ function jpg(w, h, fn) { const d = Buffer.alloc(w * h * 4); for (let y = 0; y < 
   return new Uint8Array(jpeg.encode({ data: d, width: w, height: h }, 88).data); }
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const cl = v => Math.max(0, Math.min(255, Math.round(v)));
-// 地面：可平铺的泥土 + 苔藓 + 落叶碎屑（周期 512 像素 = 噪声周期 64 的整数倍）
-const groundTex = jpg(1024, 1024, (x, y) => {
-  const u = x / 1024 * 8, v = y / 1024 * 8;
-  const m = pfbm(p1, u, v, 8, 5), g = pfbm(p2, u, v, 8, 4);
-  const grain = p3(x / 1024 * 128, y / 1024 * 128, 128), fine = p3(x / 1024 * 256 + 0.5, y / 1024 * 256 + 0.5, 256);
-  let c = mix([66, 52, 36], [52, 74, 32], Math.max(0, Math.min(1, (m - 0.40) * 3.5)));   // 深色泥土 → 苔藓
-  c = mix(c, [70, 96, 40], Math.max(0, Math.min(1, (m - 0.58) * 4)));                    // 低矮的蕨和苔藓
-  c = mix(c, [104, 92, 66], Math.max(0, (g - 0.64) * 3));                                 // 裸露的砂土
-  c = c.map(v => v * (0.72 + grain * 0.32 + fine * 0.18));
-  return c.map(cl);
-});
+// 地面（实景）：Poly Haven 的草地、红土嫩芽、苔藓碎石三种照片贴图，用可平铺的噪声混在一起，
+// 烘成一张 2048 像素、代表 12 米见方的平铺贴图（每种照片在里面重复 4×4 次，即每 3 米一块）；法线贴图同样混合。
+const GT = 2048, GREP = 4, GPX = GT / GREP;
+async function rawTex(id, kind) { const f = PH_SRC + id + '/' + id + '_' + kind + '_1k.jpg'; return sharp(f).resize(GPX, GPX).removeAlpha().raw().toBuffer(); }
+const gIds = ['rocky_terrain_02', 'brown_mud_leaves_01', 'coast_sand_rocks_02']; // 草地为主，夹杂红土嫩芽、长苔藓的碎石
+const gDiff = await Promise.all(gIds.map(id => rawTex(id, 'diff'))), gNor = await Promise.all(gIds.map(id => rawTex(id, 'nor_gl')));
+const gBlend = (bufs, x, y) => {
+  const u = x / GT * 6, v = y / GT * 6; // 遮罩：周期 6 个噪声格 = 一张贴图
+  const m1 = pfbm(p1, u, v, 6, 4), m2 = pfbm(p2, u + 3.1, v + 1.7, 6, 4);
+  const wMud = Math.max(0, Math.min(1, (m1 - 0.50) * 5)), wGrass = Math.max(0, Math.min(1, (m2 - 0.52) * 5)) * (1 - wMud * 0.5);
+  const w = [Math.max(0, 1 - wMud - wGrass), wMud, wGrass]; const sx = x % GPX, sy = y % GPX, i = (sy * GPX + sx) * 3;
+  return [0, 1, 2].map(c => w[0] * bufs[0][i + c] + w[1] * bufs[1][i + c] + w[2] * bufs[2][i + c]);
+};
+const groundTex = jpg(GT, GT, (x, y) => gBlend(gDiff, x, y).map(cl));
+const groundNor = jpg(GT, GT, (x, y) => gBlend(gNor, x, y).map(cl));
 // 植物图集：4×4 色块，每块 64 像素，带一点噪声
 const SW = [
   [48, 92, 36], [76, 120, 44], [86, 98, 42], [92, 66, 44],     // 0 深绿蕨 1 浅绿蕨 2 苏铁橄榄 3 树皮棕
@@ -127,21 +136,70 @@ const onGround = (p) => [p[0], groundH(p[0], p[2]) - 0.02, p[2]];
 // 湖：在左前方
 const inLake = (p, m = 0) => waterDist(p[0], p[2]) < m;
 const place = (rmin, rmax, cnt, fn) => { let k = 0, guard = 0; while (k < cnt && guard++ < cnt * 20) { const r = Math.sqrt(R(rmin * rmin, rmax * rmax)); const p = onGround(polar(r, R(0, Math.PI * 2))); if (inLake(p, 1.5)) continue; fn(p, r); k++; } };
-// 孩子身边 4 米内空着；5～30 米是恐龙活动的地方，只放低矮植物
-place(4.5, 30, 200, (p) => fern(p, R(0.5, 1.3)));
-place(6, 30, 25, (p) => cycad(p, R(0.8, 1.4)));
-place(5, 30, 30, (p) => horsetail(p, R(0.9, 1.4)));
-place(6, 40, 30, (p) => rock(p, R(0.3, 1.2)));
-place(30, 90, 110, (p) => fern(p, R(1.0, 2.0)));
-place(18, 70, 34, (p) => treeFern(p, R(1.0, 1.5)));
-place(34, 140, 48, (p) => araucaria(p, R(16, 32)));
-place(30, 120, 20, (p) => rock(p, R(1.5, 4)));
-// 湖边的木贼和蕨
-for (let i = 0; i < 40; i++) { const a = R(0, Math.PI * 2); const r = lakeEdge(a) + R(0.8, 3); const p = onGround([LAKE[0] + Math.sin(a) * r, 0, LAKE[2] + Math.cos(a) * r]); if (rnd() < 0.6) horsetail(p, R(1, 1.6)); else fern(p, R(0.8, 1.5)); }
-// 河岸：木贼、蕨类、岩石
+// ---------- Poly Haven 实景零件：按材质合并成大网格 ----------
+const PH = JSON.parse(fs.readFileSync(PH_DIR + '/ph.json', 'utf8'));
+const phGeos = new Map();
+const phG = (key, diff, nor, kind) => { let e = phGeos.get(key); if (!e) { e = { g: new Geo(), diff, nor, kind }; phGeos.set(key, e); } return e.g; };
+let phTris = 0;
+function ph(id0, p, scale, vi = -1, yaw = R(0, Math.PI * 2)) {
+  // 20 米以外用减面更多的版本（_lo）
+  const id = Math.hypot(p[0], p[2]) > 20 && PH[id0 + '_lo'] ? id0 + '_lo' : id0;
+  const vs = PH[id]; const v = vs[vi >= 0 ? vi % vs.length : Math.floor(rnd() * vs.length)];
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const tf = (x, y, z) => [p[0] + (x * cy + z * sy) * scale, p[1] + y * scale, p[2] + (-x * sy + z * cy) * scale];
+  const tn = (x, y, z) => [x * cy + z * sy, y, -x * sy + z * cy];
+  for (const part of v.parts) {
+    if (part.leaf) { leafCards(part.leafPts, tf, scale); continue; }
+    const g = phG(part.mat.replace(/_lo$/, ''), part.diff, part.nor, 'solid'); const base = g.p.length / 3;
+    for (let k = 0; k < part.p.length; k += 3) { g.p.push(...tf(part.p[k], part.p[k + 1], part.p[k + 2])); g.n.push(...tn(part.n[k], part.n[k + 1], part.n[k + 2])); }
+    for (const u of part.uv) g.uv.push(u);
+    for (const x of part.i) g.i.push(base + x);
+    phTris += part.i.length / 3;
+  }
+  return v;
+}
+// 树叶：真实树叶的照片做成的插片（cards/leafcards.png），每个有树叶的 0.35 米格子放两片交叉的插片
+function leafCards(pts, tf, scale) {
+  const g = phG('leafcards', 'leafcards.png', null, 'leaf');
+  const W = pts.map(q => tf(q[0], q[1], q[2])); const c0 = W.reduce((a, w) => add(a, mul(w, 1 / W.length)), [0, 0, 0]);
+  const S = 0.42 * scale;
+  W.forEach((c, k) => {
+    if (pts[k][3] < 60 && rnd() < 0.4) return;
+    const n = norm(add(norm(sub(c, c0)), [0, 0.9, 0])); const u0 = rnd() < 0.5 ? 0 : 0.5;
+    for (let q = 0; q < 2; q++) {
+      const a = R(0, Math.PI); const d = [Math.cos(a), q === 1 ? R(-0.6, 0.6) : R(-0.15, 0.15), Math.sin(a)];
+      const up = q === 1 ? norm(cross(d, [Math.sin(a), 0, -Math.cos(a)])) : norm(cross([Math.sin(a), 0, -Math.cos(a)], d));
+      const s2 = S * R(0.85, 1.2);
+      const A = add(c, add(mul(d, -s2), mul(up, s2))), B = add(c, add(mul(d, s2), mul(up, s2))), C = add(c, add(mul(d, s2), mul(up, -s2))), D = add(c, add(mul(d, -s2), mul(up, -s2)));
+      const ia = g.v(A, n, [u0, 0]), ib = g.v(B, n, [u0 + 0.5, 0]), ic = g.v(C, n, [u0 + 0.5, 1]), id = g.v(D, n, [u0, 1]);
+      g.tri(ia, ib, ic); g.tri(ia, ic, id); phTris += 2;
+    }
+  });
+}
+const phRock = (p, s) => ph(rnd() < 0.5 ? 'rock_moss_set_01' : 'rock_moss_set_02', [p[0], p[1] - 0.08 * s, p[2]], s);
+const phFern = (p, s) => ph('fern_02', p, s);
+const phReeds = (p, s) => ph(rnd() < 0.5 ? 'grass_medium_01' : 'grass_medium_02', p, s);
+const phTree = (p, s) => ph(['island_tree_01', 'island_tree_02', 'island_tree_03'][Math.floor(rnd() * 3)], p, s);
+// 孩子身边 4 米内空着；5～30 米是恐龙活动的地方，只放低矮植物和石头
+place(4.5, 30, 90, (p) => phFern(p, R(2.2, 3.6)));          // 鸟巢蕨一类的大叶蕨（真实素材放大到 0.7～1.5 米）
+place(5, 30, 70, (p) => phReeds(p, R(3.5, 6)));             // 高草丛（像木贼、芦苇）
+place(6, 30, 10, (p) => cycad(p, R(0.8, 1.4)));
+place(6, 40, 22, (p) => phRock(p, R(0.35, 0.9)));
+place(8, 40, 4, (p) => ph('boulder_01', [p[0], p[1] - 0.1, p[2]], R(0.8, 1.4)));
+place(8, 45, 8, (p) => ph(rnd() < 0.5 ? 'tree_stump_01' : 'dead_tree_trunk', p, R(1.2, 2.2)));
+place(6, 30, 18, (p) => ph(rnd() < 0.6 ? 'shrub_03' : 'shrub_04', p, R(2.5, 4)));
+place(30, 90, 40, (p) => phFern(p, R(3.5, 6)));
+place(18, 70, 14, (p) => treeFern(p, R(1.0, 1.5)));
+// 大树：真实的树（Poly Haven 岛屿树）放大 2～3.5 倍，像 7～17 米的大树
+place(20, 110, 36, (p) => phTree(p, R(2.0, 3.5)));
+place(30, 120, 14, (p) => phRock(p, R(1.5, 3.5)));
+// 湖边：芦苇一样的高草、蕨、石头
+for (let i = 0; i < 46; i++) { const a = R(0, Math.PI * 2); const r = lakeEdge(a) + R(0.6, 3.5); const p = onGround([LAKE[0] + Math.sin(a) * r, 0, LAKE[2] + Math.cos(a) * r]); const u = rnd(); if (u < 0.55) phReeds(p, R(4, 6.5)); else if (u < 0.85) phFern(p, R(2.5, 3.5)); else phRock(p, R(0.3, 0.7)); }
+// 河岸：同上
 for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const len = Math.hypot(bx - ax, bz - az); const nx = -(bz - az) / len, nz = (bx - ax) / len;
-  for (let k = 0; k < len / 2.2; k++) { const t = rnd(); const side = rnd() < 0.5 ? -1 : 1; const off = RIVER_HW + R(0.8, 3.5); const p = onGround([ax + (bx - ax) * t + nx * off * side, 0, az + (bz - az) * t + nz * off * side]);
-    if (waterDist(p[0], p[2]) < 0.6 || Math.hypot(p[0], p[2]) < 4.5) continue; const u = rnd(); if (u < 0.45) horsetail(p, R(1, 1.5)); else if (u < 0.85) fern(p, R(0.7, 1.4)); else rock(p, R(0.3, 0.9)); } }
+  for (let k = 0; k < len / 2.0; k++) { const t = rnd(); const side = rnd() < 0.5 ? -1 : 1; const off = RIVER_HW + R(0.6, 3.5); const p = onGround([ax + (bx - ax) * t + nx * off * side, 0, az + (bz - az) * t + nz * off * side]);
+    if (waterDist(p[0], p[2]) < 0.5 || Math.hypot(p[0], p[2]) < 4.5) continue; const u = rnd(); if (u < 0.5) phReeds(p, R(4, 6)); else if (u < 0.82) phFern(p, R(2.2, 3.4)); else phRock(p, R(0.3, 0.8)); } }
+console.log('poly haven tris', phTris, [...phGeos].map(([k, e]) => k + ':' + Math.round(e.g.i.length / 3000) + 'k').join(' '));
 // 火山（正前方偏右，很远）+ 烟柱
 const VOL = polar(520, 0.35); const volH = 170, volR = 190;
 { const g = plants; const segs = 28, rings = 6; const idx = [];
@@ -149,7 +207,7 @@ const VOL = polar(520, 0.35); const volH = 170, volR = 190;
     for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const rr = volR * (1 - t * 0.86) * (1 + (rnd() - 0.5) * 0.12); const y = volH * t * (1 + (rnd() - 0.5) * 0.06) - (k === rings ? 14 : 0) - 6;
       row.push(g.v([VOL[0] + Math.cos(a) * rr, y, VOL[2] + Math.sin(a) * rr], norm([Math.cos(a), 0.7, Math.sin(a)]), swUV(11))); } idx.push(row); }
   for (let k = 0; k < rings; k++) for (let s = 0; s < segs; s++) { const a = idx[k][s], b = idx[k][(s + 1) % segs], c = idx[k + 1][(s + 1) % segs], d = idx[k + 1][s]; g.tri(a, c, b); g.tri(a, d, c); }
-  for (let i = 0; i < 14; i++) { const t = i / 14; blob(plants, [VOL[0] + t * t * 120, volH + 10 + t * 160, VOL[2] - t * 30], 18 + t * 40, 14 + t * 22, 18 + t * 40, 12, 0.3, 9, 5); }
+  // （烟柱去掉了：用几何球堆出来的烟看起来很假）
 }
 // 远山：一圈起伏的山脊（半径 230～330 米）
 const hills = new Geo();
@@ -164,7 +222,7 @@ const hills = new Geo();
 const ground = new Geo();
 { const ringsR = []; for (let r = 1.25; r <= 60; r += 1.25) ringsR.push(r); ringsR.push(66, 74, 84, 96, 110, 125, 145, 170, 200, 240, 290, 350, 430); const segs = 256;
   const gv = (p) => { const e = 0.4; const nx = (groundH(p[0] - e, p[2]) - groundH(p[0] + e, p[2])) / (2 * e), nz = (groundH(p[0], p[2] - e) - groundH(p[0], p[2] + e)) / (2 * e);
-    return ground.v(p, norm([nx, 1, nz]), [p[0] / 7, p[2] / 7]); };
+    return ground.v(p, norm([nx, 1, nz]), [p[0] / 12, p[2] / 12]); };
   const center = gv([0, 0, 0]); const rows = [];
   for (const r of ringsR) { const row = []; for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const p = polar(r, a); p[1] = groundH(p[0], p[2]); row.push(gv(p)); } rows.push(row); }
   for (let s = 0; s < segs; s++) ground.tri(center, rows[0][s], rows[0][(s + 1) % segs]);
@@ -219,10 +277,21 @@ const waterTex = jpg(256, 256, (x, y) => { const u = x / 256, v = y / 256;
 // ---------- 写 glTF ----------
 const doc = new Document(); const buf = doc.createBuffer();
 const tex = (bytes, name) => doc.createTexture(name).setImage(bytes).setMimeType('image/jpeg');
-const gTex = tex(groundTex, 'ground'), aTex = tex(atlasTex, 'atlas');
-const mGround = doc.createMaterial('ground').setBaseColorTexture(gTex).setRoughnessFactor(1).setMetallicFactor(0);
+const gTex = tex(groundTex, 'ground'), aTex = tex(atlasTex, 'atlas'), gnTex = tex(groundNor, 'ground_nor');
+const mGround = doc.createMaterial('ground').setBaseColorTexture(gTex).setNormalTexture(gnTex).setRoughnessFactor(1).setMetallicFactor(0);
+// Poly Haven 零件的材质：贴图都缩到 512（树叶插片 1024×512，带透明）
+const phMats = [];
+for (const [key, e] of phGeos) {
+  const file = e.kind === 'leaf' ? new URL('./cards/leafcards.png', import.meta.url).pathname : PH_DIR + '/tex/' + e.diff;
+  const t = doc.createTexture(key).setImage(new Uint8Array(fs.readFileSync(file))).setMimeType(file.endsWith('.png') ? 'image/png' : 'image/jpeg');
+  const m = doc.createMaterial('ph_' + key).setBaseColorTexture(t).setRoughnessFactor(0.9).setMetallicFactor(0);
+  if (e.nor) m.setNormalTexture(doc.createTexture(key + '_nor').setImage(new Uint8Array(fs.readFileSync(PH_DIR + '/tex/' + e.nor))).setMimeType('image/jpeg'));
+  if (e.kind === 'leaf' || /fern|shrub|grass/.test(key)) m.setDoubleSided(true);
+  if (e.kind === 'leaf') m.setAlphaMode('MASK').setAlphaCutoff(0.5);
+  phMats.push(['ph_' + key, e.g, m]);
+}
 const mPlant = doc.createMaterial('plants').setBaseColorTexture(aTex).setRoughnessFactor(0.92).setMetallicFactor(0).setDoubleSided(true);
-const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.30, 0.38, 0.36, 1]).setRoughnessFactor(1).setMetallicFactor(0);
+const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.34, 0.40, 0.47, 1]).setRoughnessFactor(1).setMetallicFactor(0);
 const wTex = tex(waterTex, 'water'), sTex = doc.createTexture('shore').setImage(shoreTex).setMimeType('image/png');
 const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.85, 0.95, 1.0, 0.80]).setEmissiveTexture(wTex).setEmissiveFactor([0.30, 0.34, 0.36])
   .setAlphaMode('BLEND').setRoughnessFactor(0.08).setMetallicFactor(0).setDoubleSided(true);
@@ -240,7 +309,7 @@ function chunks(g) { const out = []; let cur = null, map = null;
 // 和恐龙模型一样的结构：一个节点、一个网格，里面放多个 primitive
 const worldMesh = doc.createMesh('prehistoric');
 root.setMesh(worldMesh);
-for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['shore', shore, mShore], ['water', water, mWater]]) {
+for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['shore', shore, mShore], ...phMats, ['water', water, mWater]]) {
   chunks(g0).forEach((g, ci) => {
     const prim = doc.createPrimitive().setMaterial(mat)
       .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(g.p)).setBuffer(buf))

@@ -48,7 +48,10 @@
 | 鸟掌翼龙 3D 模型（ornithocheirus.glb，带飞行动画） | 恐龙博物馆 | Digital3dWorld，"Ornithocheirus"（Sketchfab） | https://sketchfab.com/3d-models/02d6ca0e98db474fa307b877ad2db90b | CC BY 4.0 | 同上（翼龙没有改下巴动画）；运行时翼展缩到约 4.5 米 |
 | 沧龙 3D 模型（mosasaurus.glb，带游泳动画） | 恐龙博物馆 | Epic_devolepment，"mosasaurus"（Sketchfab），经 dino-pals 项目整理绑定 | https://sketchfab.com/3d-models/6c343575d0df414aba162c69ac1f0105 | CC BY 4.0 | 去掉 Draco/KTX2 压缩、哑光；下巴张开 20°、分开上下颌并加深色口腔 |
 | 皮氏吐龙 3D 模型（pistosaurus.glb，带游泳动画） | 恐龙博物馆 | ricksticky，"Pistosaur Animated"（Sketchfab），经 dino-pals 项目整理绑定 | https://sketchfab.com/3d-models/773667575a264c7baa4ec404115a044b | CC BY 4.0 | 去掉 Draco/KTX2 压缩、哑光；下巴张开 18° |
-| 远古世界场景（models/world/prehistoric.glb）和天空（textures/sky_prehistoric.jpg） | 恐龙博物馆 | 本项目程序化生成（tools/world/gen.mjs、sky.mjs） | — | 自有 | 无第三方素材 |
+| 远古世界场景（models/world/prehistoric.glb）：地形、河、湖、水面、岸边、远山、火山、苏铁和树蕨 | 恐龙博物馆 | 本项目程序化生成（tools/world/gen.mjs） | — | 自有 | 无第三方素材 |
+| 远古世界里的实景植物和石头：fern_02、island_tree_01/02/03、rock_moss_set_01/02、boulder_01、dead_tree_trunk、tree_stump_01、grass_medium_01/02、shrub_03/04 | 恐龙博物馆 | Poly Haven（作者 Rob Tuytel、Rico Cilliers、Kless Gyzen 等，逐个见 tools/world/polyhaven/manifest.txt） | https://polyhaven.com/models | CC0 | 减面（tools/world/phprep.mjs）、贴图缩到 512；树叶换成用原树叶渲染的插片（tools/world/cards/），放大摆放到场景里 |
+| 远古世界地面照片贴图：rocky_terrain_02、brown_mud_leaves_01、coast_sand_rocks_02 | 恐龙博物馆 | Poly Haven | https://polyhaven.com/textures | CC0 | 三种混合烘成 12 米平铺的地面贴图和法线贴图 |
+| 远古世界天空（textures/sky_prehistoric.jpg）：kloofendal_48d_partly_cloudy_puresky | 恐龙博物馆 | Poly Haven（Greg Zaal、Jarod Guest） | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 | 用官方色调映射 JPG，缩到 4096×2048 |
 | 恐龙宝宝（霸王龙宝宝、三角龙宝宝） | 恐龙博物馆 | 同上面霸王龙、三角龙模型，运行时缩小到约 1 米 | 同上 | CC BY 4.0 | 只是缩小，没有改外形 |
 | 上面 11 个模型的骨骼绑定和待机/吼叫/吃东西/走路（翼龙是飞行）动画 | 恐龙博物馆 | Vincent Serpico，dino-pals 项目（程序化 Blender 绑定流程） | https://github.com/VincentAZ/dino-pals （文件在 web/public/assets/dinos/） | 代码 MIT；模型仍按各自作者的 CC BY 4.0 | 同上 |
 | 声音都在 dino/src/main/assets/audio/dino/。霸王龙吼叫、喘气、低吼（rex_roar1/2、rex_huff1、rex_growl1.wav） | 恐龙博物馆 | CaveboyTup，"T-rex Calls"（经上面镜像剪辑） | https://opengameart.org/content/t-rex-calls | CC0 1.0 | 由 OGG 转为 WAV（单声道 44.1 kHz） |

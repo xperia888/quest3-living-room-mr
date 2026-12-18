@@ -46,7 +46,7 @@ $env:JAVA_HOME = "C:\Users\diamo\.jdks\jbr-21.0.11"
 
 ## 远古世界（生态模式）
 
-按"远古世界"，透视画面换成一亿年前的虚拟场景：苔藓和泥土的地面、蕨类、苏铁、树蕨、高大的南洋杉、木贼、
+按"远古世界"，透视画面换成一亿年前的虚拟场景。地面、植物、石头和天空用的是 Poly Haven 的实景扫描素材（CC0）：草地和红土照片地面、大叶蕨、高草丛、灌木、长苔藓的石头、树桩、枯树干、大树（树叶是用真实树叶渲染的插片），真实云天；另有程序生成的苏铁、树蕨、
 岩石、一条从右前方远处流过来的河、左后方一个大湖（半透明的水面，岸边是湿泥和碎石），远处一圈山和一座冒烟的火山。你站的地方周围 4 米是空地。
 
 周围有 16 只史前生物同时自由活动：两只三角龙在前面、波塞冬龙在右前方远处、剑龙在左边、两只禽龙在右后方、
@@ -65,6 +65,8 @@ $env:JAVA_HOME = "C:\Users\diamo\.jdks\jbr-21.0.11"
 场景是程序生成的（`tools/world/gen.mjs` 生成地形和植物，`tools/world/sky.mjs` 生成天空），
 脚本里用的是本机临时目录里的 three / gltf-transform，改场景时要先 `npm install` 这两个库并改路径。
 
+
+重新生成场景：`node tools/world/phprep.mjs /tmp/world/ph`（素材减面），再 `node tools/world/gen.mjs`，把输出的 prehistoric.glb 放进 `dino/src/main/assets/models/world/`。
 
 ## 代码在哪里
 

@@ -172,13 +172,23 @@ const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.30, 0.38, 0.36, 
 const mWater = doc.createMaterial('water').setBaseColorFactor([0.10, 0.22, 0.24, 1]).setRoughnessFactor(0.12).setMetallicFactor(0);
 const scene = doc.createScene('world'); const root = doc.createNode('prehistoric'); scene.addChild(root);
 let tris = 0;
-for (const [name, g, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['water', water, mWater]]) {
-  const prim = doc.createPrimitive().setMaterial(mat)
-    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(g.p)).setBuffer(buf))
-    .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(new Float32Array(g.n)).setBuffer(buf))
-    .setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(new Float32Array(g.uv)).setBuffer(buf))
-    .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(g.i)).setBuffer(buf));
-  tris += g.i.length / 3;
-  root.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(prim)));
+// 每个网格最多 65000 个顶点、用 16 位索引（头显上的加载器对超大网格不友好）
+function chunks(g) { const out = []; let cur = null, map = null;
+  for (let t = 0; t < g.i.length; t += 3) {
+    if (!cur || cur.p.length / 3 > 65000 - 3) { cur = new Geo(); map = new Map(); out.push(cur); }
+    for (let k = 0; k < 3; k++) { const v = g.i[t + k]; let nv = map.get(v);
+      if (nv === undefined) { nv = cur.v(g.p.slice(v * 3, v * 3 + 3), g.n.slice(v * 3, v * 3 + 3), g.uv.slice(v * 2, v * 2 + 2)); map.set(v, nv); }
+      cur.i.push(nv); } }
+  return out; }
+for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, mPlant], ['hills', hills, mHaze], ['water', water, mWater]]) {
+  chunks(g0).forEach((g, ci) => {
+    const prim = doc.createPrimitive().setMaterial(mat)
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(g.p)).setBuffer(buf))
+      .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(new Float32Array(g.n)).setBuffer(buf))
+      .setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(new Float32Array(g.uv)).setBuffer(buf))
+      .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(g.i)).setBuffer(buf));
+    tris += g.i.length / 3;
+    root.addChild(doc.createNode(name + ci).setMesh(doc.createMesh(name + ci).addPrimitive(prim)));
+  });
 }
 await new NodeIO().write(OUT, doc); console.log(OUT, 'tris', tris, 'plant verts', plants.p.length / 3);

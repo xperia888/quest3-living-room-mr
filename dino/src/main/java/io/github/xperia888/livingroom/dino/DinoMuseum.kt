@@ -67,8 +67,13 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     private const val MINI_GAP = 0.155f
     /** 第二排比第一排低多少（米） */
     private const val ROW2_DY = -0.13f
-    /** 按钮比第一排低多少（米） */
-    private const val BTN_DY = -0.27f
+    /** 按钮列：离最外面那只小恐龙多远、往孩子这边靠多少、最上面一个的高度、上下间距（米） */
+    private const val BTN_SIDE_GAP = 0.15f
+    private const val BTN_TOWARD = 0.18f
+    private const val BTN_TOP = 0.0f
+    private const val BTN_ROW = 0.105f
+    /** 按钮的感应半径（米），只认离手最近的那个按钮，所以可以给大一点 */
+    private const val BTN_R = 0.09f
     /** 手碰到小恐龙/按钮的距离（米）。手的位置大约在手掌中心，所以留得宽一点。 */
     private const val TOUCH_R = 0.10f
     /** 手靠近到这个距离，小恐龙就放大一点，告诉孩子"要选它了" */
@@ -543,19 +548,26 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     return miniPos(i) + UP * (s.modelTop * miniLen(s) / s.modelLength * (if (s.swimmer) 1f else 0.5f))
   }
 
-  private fun btnPos(slot: Int): Vector3 =
-      (shelfPos ?: Vector3(0f, -20f, 0f)) + shelfRight() * ((slot - 1.5f) * 0.21f) + UP * BTN_DY - shelfForward() * 0.04f
+  /**
+   * 按钮放在展台左右两边竖着排（不在小恐龙下面），伸手按按钮时不会碰到小恐龙。
+   * side = -1 左边 / +1 右边；row = 0,1,2 从上往下。两列稍微往孩子这边靠，不用伸太远。
+   */
+  private fun btnPos(side: Int, row: Int): Vector3 {
+    val p = shelfPos ?: Vector3(0f, -20f, 0f)
+    val half = (mainCount - 1) / 2f * MINI_GAP
+    return p + shelfRight() * (side * (half + BTN_SIDE_GAP)) - shelfForward() * BTN_TOWARD + UP * (BTN_TOP - row * BTN_ROW)
+  }
 
-  private fun sizeBtnPos(): Vector3 = btnPos(0)
+  private fun sizeBtnPos(): Vector3 = btnPos(-1, 0)
 
-  private fun rulerBtnPos(): Vector3 = btnPos(1)
+  private fun rulerBtnPos(): Vector3 = btnPos(-1, 1)
 
-  private fun worldBtnPos(): Vector3 = btnPos(2)
+  private fun byeBtnPos(): Vector3 = btnPos(-1, 2)
 
-  private fun byeBtnPos(): Vector3 = btnPos(3)
+  private fun worldBtnPos(): Vector3 = btnPos(1, 0)
 
-  /** "走一走"在按钮那一排下面正中间（只在远古世界里出现） */
-  private fun exploreBtnPos(): Vector3 = (shelfPos ?: Vector3(0f, -20f, 0f)) + UP * (BTN_DY - 0.075f) - shelfForward() * 0.04f
+  /** "去湖边/去河边/回起点"在"回到客厅"下面（只在远古世界里出现） */
+  private fun exploreBtnPos(): Vector3 = btnPos(1, 1)
 
   private fun exploreButtonBitmap(): Bitmap {
     val next = (spotIdx + 1) % DinoWorld.SPOTS.size
@@ -602,15 +614,15 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       return
     }
     exploreBtn.show(world.on)
-    if (world.on) exploreBtn.place(exploreBtnPos(), faceQ)
+    if (world.on) exploreBtn.place(exploreBtnPos(), textFacing(exploreBtnPos(), head))
     worldBtn.show(true)
-    worldBtn.place(worldBtnPos(), faceQ)
+    worldBtn.place(worldBtnPos(), textFacing(worldBtnPos(), head))
     sizeBtn.show(true)
-    sizeBtn.place(sizeBtnPos(), faceQ)
+    sizeBtn.place(sizeBtnPos(), textFacing(sizeBtnPos(), head))
     byeBtn.show(current != null)
-    byeBtn.place(byeBtnPos(), faceQ)
+    byeBtn.place(byeBtnPos(), textFacing(byeBtnPos(), head))
     rulerBtn.show(current != null)
-    rulerBtn.place(rulerBtnPos(), faceQ)
+    rulerBtn.place(rulerBtnPos(), textFacing(rulerBtnPos(), head))
   }
 
   private fun sizeButtonBitmap(): Bitmap =
@@ -693,33 +705,50 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       }
     }
     val nearMini = bestD < TOUCH_R
-    if (touched("size", sizeBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
-      touchCooldown = 1.0f
-      realSize = !realSize
-      sizeBtn.set(sizeButtonBitmap())
-      selected?.let { summon(it, head, force = true) }
-      return
+    // 按钮：只认离手最近的那个（按钮之间、按钮和小恐龙之间不会互相抢）
+    val btns = buildList {
+      add("size" to sizeBtnPos())
+      add("world" to worldBtnPos())
+      if (current != null) {
+        add("ruler" to rulerBtnPos())
+        add("bye" to byeBtnPos())
+      }
+      if (world.on) add("explore" to exploreBtnPos())
     }
-    if (current != null && touched("ruler", rulerBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
-      touchCooldown = 1.0f
-      rulerOn = !rulerOn
-      rulerBtn.set(rulerButtonBitmap())
-      return
+    val nearest = btns.minByOrNull { (_, c) -> hands.minOf { (it - c).length() } }
+    var pressed: String? = null
+    for ((key, c) in btns) {
+      if (touched(key, c, BTN_R, if (nearMini || key != nearest?.first) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) pressed = key
     }
-    if (current != null && touched("bye", byeBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
-      touchCooldown = 1.0f
-      dismiss()
-      return
-    }
-    if (world.on && touched("explore", exploreBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
-      touchCooldown = 1.5f
-      explore(head)
-      return
-    }
-    if (touched("world", worldBtnPos(), TOUCH_R * 0.8f, if (nearMini) emptyList() else hands, BTN_DWELL) && touchCooldown <= 0f) {
-      touchCooldown = 1.5f
-      setWorld(!world.on, head)
-      return
+    when (pressed) {
+      "size" -> {
+        touchCooldown = 1.0f
+        realSize = !realSize
+        sizeBtn.set(sizeButtonBitmap())
+        selected?.let { summon(it, head, force = true) }
+        return
+      }
+      "ruler" -> {
+        touchCooldown = 1.0f
+        rulerOn = !rulerOn
+        rulerBtn.set(rulerButtonBitmap())
+        return
+      }
+      "bye" -> {
+        touchCooldown = 1.0f
+        dismiss()
+        return
+      }
+      "explore" -> {
+        touchCooldown = 1.5f
+        explore(head)
+        return
+      }
+      "world" -> {
+        touchCooldown = 1.5f
+        setWorld(!world.on, head)
+        return
+      }
     }
     // 摸恐龙：离手最近的那一只
     var d: Dinosaur? = null
@@ -940,6 +969,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     val user = Vector3(head.t.x, room.floorY, head.t.z)
     if (on) {
       world.enable(user, room.floorY, room.flat(head.forward()))
+      initWorldSafety(head)
       room.virtual = true
       spawnHerd()
       showMessage(Msg.WORLD, 14f)
@@ -1009,10 +1039,26 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     dinos += Dinosaur(s, s.realScale, room, sounds, e, world.center + UP * 1.5f, area = area, others = { dinos }, spawnWild = true)
   }
 
-  /** 远古世界里看不到真实房间：孩子走到离墙或家具约 0.45 米以内，就切回透视并提醒 */
+  /** 进远古世界时孩子就站在里面的家具框（不算障碍），以及房间边界是否可靠 */
+  private var safetyIgnore: Set<FloorBox> = emptySet()
+  private var safetyWalls = true
+  private var lastSafetyReason: String? = null
+
+  private fun initWorldSafety(head: Pose) {
+    safetyIgnore = room.boxesContaining(head.t.x, head.t.z)
+    safetyWalls = room.inRoom(head.t.x, head.t.z) && room.obstacleReason(head.t.x, head.t.z, 0.30f, safetyIgnore, true) == null
+    Log.i(TAG, "world safety: ignore=${safetyIgnore.map { it.label }} walls=$safetyWalls")
+  }
+
+  /** 远古世界里看不到真实房间：孩子走到离墙或家具约 0.3 米以内，就切回透视并提醒 */
   private fun updateWorldSafety(head: Pose, dt: Float) {
     if (!world.on) return
-    val near = room.nearObstacle(head.t.x, head.t.z, 0.45f)
+    val reason = room.obstacleReason(head.t.x, head.t.z, 0.30f, safetyIgnore, safetyWalls)
+    val near = reason != null
+    if (reason != lastSafetyReason) {
+      Log.i(TAG, "world safety: ${reason ?: "clear"} at ${head.t}")
+      lastSafetyReason = reason
+    }
     if (near) {
       nearObstacleT += dt
       clearT = 0f
@@ -1020,7 +1066,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       clearT += dt
       nearObstacleT = 0f
     }
-    if (near && !world.peeking) {
+    // 要连续 0.3 秒都太近才切回透视（避免手部/头部抖动一下就闪）
+    if (near && nearObstacleT > 0.3f && !world.peeking) {
       world.peek(true)
       showMessage(Msg.CAREFUL, 0f)
     } else if (!near && world.peeking && clearT > 1.0f) {

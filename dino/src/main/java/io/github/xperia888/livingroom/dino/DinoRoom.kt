@@ -264,16 +264,40 @@ class DinoRoom(private val activity: AppSystemActivity) {
   }
 
   /** 远古世界开着时，孩子离真实的墙或家具是不是太近了（用来自动切回透视，防止撞到） */
-  fun nearObstacle(x: Float, z: Float, margin: Float): Boolean {
-    if (!hasRoom) return false
-    if (furniture.any { it.contains(x, z, margin) }) return true
-    val r = room ?: return false
+  /**
+   * 远古世界的安全检查：(x,z) 离真实的家具或墙不到 margin 米时，返回原因（哪个家具/墙、多远），否则 null。
+   * ignore = 不算的家具（进远古世界时孩子就站在里面的框，肯定是扫描框画大了）；
+   * walls = 是否检查墙（进远古世界时孩子自己的位置都被判成"在房间外"，说明房间边界不可靠，就不查墙）。
+   */
+  fun obstacleReason(x: Float, z: Float, margin: Float, ignore: Set<FloorBox> = emptySet(), walls: Boolean = true): String? {
+    if (!hasRoom) return null
+    for (b in furniture) {
+      if (b in ignore || b.top < floorY + 0.25f) continue
+      if (b.contains(x, z, margin)) return "furniture ${b.label} top=${"%.2f".format(b.top - floorY)}"
+    }
+    if (!walls) return null
+    val r = room ?: return null
     for ((dx, dz) in listOf(margin to 0f, -margin to 0f, 0f to margin, 0f to -margin)) {
       try {
-        if (!r.isPositionInRoom(Vector3(x + dx, floorY + 0.3f, z + dz), false)) return true
+        if (!r.isPositionInRoom(Vector3(x + dx, floorY + 0.3f, z + dz), false)) return "wall dx=$dx dz=$dz"
       } catch (_: Throwable) {}
     }
-    return false
+    return null
+  }
+
+  fun nearObstacle(x: Float, z: Float, margin: Float): Boolean = obstacleReason(x, z, margin) != null
+
+  /** 进远古世界时用：孩子现在就站在里面的家具框（扫描框画大了，不算） */
+  fun boxesContaining(x: Float, z: Float): Set<FloorBox> = furniture.filter { it.contains(x, z, 0.05f) }.toSet()
+
+  /** 孩子现在的位置在房间边界里吗（边界读不到时当作在里面） */
+  fun inRoom(x: Float, z: Float): Boolean {
+    val r = room ?: return true
+    return try {
+      r.isPositionInRoom(Vector3(x, floorY + 0.3f, z), false)
+    } catch (_: Throwable) {
+      true
+    }
   }
 
   private fun isFreeReal(x: Float, z: Float, margin: Float, checkRoom: Boolean): Boolean {

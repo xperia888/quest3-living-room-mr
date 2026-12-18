@@ -17,6 +17,7 @@ import com.meta.spatial.toolkit.Animated
 import com.meta.spatial.toolkit.Mesh
 import com.meta.spatial.toolkit.MeshCollision
 import com.meta.spatial.toolkit.PlaybackState
+import android.util.Log
 import com.meta.spatial.toolkit.PlaybackType
 import com.meta.spatial.toolkit.Scale
 import com.meta.spatial.toolkit.Transform
@@ -80,6 +81,8 @@ class Dinosaur(
     REACT,
     /** 孩子对它招手：走到孩子面前 */
     COME,
+    /** 两只大恐龙碰上了：面对面轮流吼叫、扑一下，几秒后输的那只走开 */
+    FIGHT,
     LEAVE,
     GONE,
   }
@@ -123,6 +126,17 @@ class Dinosaur(
   private var faceTarget: Vector3? = null
   private var curAnim = -1
   private var homeSpot: Vector3
+  // ---- 互相避让 / 打架 ----
+  private var fightFoe: Dinosaur? = null
+  private var fightT = 0f
+  /** 0 = 我先吼，1 = 对方先吼 */
+  private var fightRole = 0
+  private var fightWin = false
+  private var fightPhase = -1
+  /** 打完一架之后过一阵才会再打 */
+  private var fightCooldown = 20f + Random.nextFloat() * 30f
+  /** 和别的恐龙碰面时"掷骰子"决定打不打，掷过之后隔一段时间再掷 */
+  private var encounterCooldown = 0f
 
   // ---- 尺寸（米）----
   val length: Float get() = species.modelLength * scale
@@ -423,6 +437,8 @@ class Dinosaur(
     if (state == State.GONE) return
     reactCooldown = max(0f, reactCooldown - dt)
     fleeCooldown = max(0f, fleeCooldown - dt)
+    fightCooldown = max(0f, fightCooldown - dt)
+    encounterCooldown = max(0f, encounterCooldown - dt)
     if (species.flyer) {
       tickFlyer(dt, user, frozen)
       return
@@ -446,8 +462,13 @@ class Dinosaur(
       play(species.animIdle)
       return
     }
-    if (wild && state != State.LEAVE && state != State.REACT && state != State.HAPPY) {
+    if (state != State.FIGHT && state != State.LEAVE && maybeFight()) {
+      entity.setComponent(Transform(Pose(pos, rotation())))
+      return
+    }
+    if (wild && state != State.LEAVE && state != State.REACT && state != State.HAPPY && state != State.FIGHT) {
       tickWild(dt, uf)
+      separate(dt)
       entity.setComponent(Transform(Pose(pos, rotation())))
       return
     }
@@ -580,9 +601,189 @@ class Dinosaur(
           return
         }
       }
+      State.FIGHT -> tickFight(dt)
       State.GONE -> return
     }
+    if (state != State.LEAVE) separate(dt)
     entity.setComponent(Transform(Pose(pos, rotation())))
+  }
+
+  // ------------------------------------------------------------------ 互相避让、打架
+
+  /** 地上走的、还在场上的其他恐龙 */
+  private fun groundOthers(): List<Dinosaur> =
+      others().filter { it !== this && it.state != State.GONE && !it.species.airOrWater }
+
+  /** 身体（俯视）近似成一根从尾巴到鼻子的线段 */
+  private fun axisPoint(t: Float): Vector3 {
+    val f = forward()
+    val a = pos - f * (back * 0.75f)
+    val b = pos + f * (front * 0.9f)
+    return a + (b - a) * t
+  }
+
+  /** 两只恐龙身体之间的空隙（米，<0 = 已经重叠）和把我推开的方向 */
+  private fun gapTo(o: Dinosaur): Pair<Float, Vector3> {
+    var best = Float.MAX_VALUE
+    var dir = Vector3(1f, 0f, 0f)
+    for (i in 0..4) {
+      val p = axisPoint(i / 4f)
+      for (j in 0..4) {
+        val q = o.axisPoint(j / 4f)
+        val dx = p.x - q.x
+        val dz = p.z - q.z
+        val d = sqrt(dx * dx + dz * dz)
+        if (d < best) {
+          best = d
+          dir = if (d > 1e-4f) Vector3(dx / d, 0f, dz / d) else Vector3(cos(yaw), 0f, -sin(yaw))
+        }
+      }
+    }
+    return Pair(best - halfWidth * 0.8f - o.halfWidth * 0.8f, dir)
+  }
+
+  /** 快碰到时提前的反应距离（米） */
+  private fun lookAhead(o: Dinosaur): Float = 0.8f + 0.2f * max(length, o.length).coerceAtMost(12f)
+
+  /** 已经挨在一起了：两边各往外让一点，保证身体不穿插 */
+  private fun separate(dt: Float) {
+    if (state == State.GONE) return
+    var push = Vector3(0f)
+    for (o in groundOthers()) {
+      val (gap, dir) = gapTo(o)
+      val want = 0.15f
+      if (gap < want) push = push + dir * min(want - gap, 0.5f)
+    }
+    val l = push.length()
+    if (l < 1e-4f) return
+    // 每秒最多挪 0.8 米（大恐龙按比例），各让一半
+    val step = min(l * 0.5f, 0.8f * ratio.coerceIn(0.3f, 1f) * dt * (1f + l * 2f))
+    val np = pos + push * (step / l)
+    if (area != null || room.isFree(np.x, np.z, halfWidth * 0.5f, checkRoom = false)) pos = Vector3(np.x, pos.y, np.z)
+  }
+
+  /** 走路时提前绕开前面的恐龙：返回一个侧向的偏移（加到行走方向上）和是否该放慢 */
+  private fun avoidance(): Pair<Vector3, Float> {
+    val f = forward()
+    var side = Vector3(0f)
+    var slow = 1f
+    for (o in groundOthers()) {
+      val look = lookAhead(o)
+      val (gap, _) = gapTo(o)
+      if (gap > look) continue
+      val to = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z)
+      val d = to.length()
+      if (d < 1e-3f) continue
+      val ahead = f.dot(to * (1f / d))
+      if (ahead < 0.1f) continue
+      val w = (1f - gap.coerceAtLeast(0f) / look) * ahead
+      // 往远离对方的那一侧拐
+      val right = Vector3(f.z, 0f, -f.x)
+      val sgn = if (right.dot(to) > 0f) -1f else 1f
+      side = side + right * (sgn * w * 1.6f)
+      if (gap < 0.3f && ahead > 0.5f) slow = min(slow, 0.25f)
+    }
+    return Pair(side, slow)
+  }
+
+  /** 两只差不多大的恐龙碰上了，偶尔会打一架（轮流吼叫、扑一下，然后输的那只走开） */
+  private fun maybeFight(): Boolean {
+    if (fightCooldown > 0f || encounterCooldown > 0f) return false
+    if (species.baby || species.airOrWater || length < 2.5f) return false
+    if (state != State.IDLE && state != State.WANDER) return false
+    for (o in groundOthers()) {
+      if (o.fightCooldown > 0f || o.species.baby || o.length < 2.5f) continue
+      if (o.state != State.IDLE && o.state != State.WANDER) continue
+      val r = length / o.length
+      if (r < 0.5f || r > 2f) continue
+      val (gap, _) = gapTo(o)
+      if (gap > lookAhead(o) + 0.5f) continue
+      // 碰面了：掷骰子，三成机会打一架；不打的话这一阵就不再掷
+      encounterCooldown = 15f + Random.nextFloat() * 10f
+      o.encounterCooldown = encounterCooldown
+      if (Random.nextFloat() > 0.3f) return false
+      val iWin = if (abs(length - o.length) > 0.15f * max(length, o.length)) length > o.length else Random.nextBoolean()
+      startFight(o, 0, iWin)
+      o.startFight(this, 1, !iWin)
+      Log.i("DinoMuseum", "fight: ${species.id} vs ${o.species.id}")
+      return true
+    }
+    return false
+  }
+
+  private fun startFight(o: Dinosaur, role: Int, win: Boolean) {
+    fightFoe = o
+    fightRole = role
+    fightWin = win
+    fightT = 0f
+    fightPhase = -1
+    path.clear()
+    eatTimer = 0f
+    state = State.FIGHT
+    faceTarget = o.pos
+  }
+
+  private fun tickFight(dt: Float) {
+    val o = fightFoe
+    if (o == null || o.state != State.FIGHT || o.fightFoe !== this) {
+      endFight()
+      return
+    }
+    fightT += dt
+    val to = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z)
+    if (to.length() > 1e-3f) turn(atan2(to.x, to.z), dt, 1.5f)
+    val phaseIdx = (fightT / 1.4f).toInt()
+    val myTurn = (phaseIdx + fightRole) % 2 == 0
+    val (gap, _) = gapTo(o)
+    val sp = ratio.coerceIn(0.3f, 1f)
+    if (myTurn) {
+      play(species.animRoar)
+      if (phaseIdx != fightPhase) {
+        fightPhase = phaseIdx
+        species.roars.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
+      }
+      // 吼的时候往前扑一下（不碰到对方）
+      if (gap > 0.3f && fightT % 1.4f < 0.6f) pos = pos + forward() * (1.4f * sp * dt)
+    } else {
+      play(species.animIdle)
+      // 对方吼的时候往后退半步
+      if (gap < 1.5f) pos = pos - forward() * (0.5f * sp * dt)
+    }
+    if (fightT > 5.6f) endFight()
+  }
+
+  private fun endFight() {
+    val o = fightFoe
+    fightFoe = null
+    fightCooldown = 40f + Random.nextFloat() * 40f
+    encounterCooldown = 10f
+    path.clear()
+    if (fightWin || o == null) {
+      state = State.IDLE
+      idleTimer = 3f + Random.nextFloat() * 2f
+      play(species.animIdle)
+      return
+    }
+    // 输了：转身走开
+    val away = room.flat(pos - o.pos)
+    val dist = if (area != null) 6f + Random.nextFloat() * 4f else 1.4f
+    val a = area
+    for (deg in listOf(0f, 35f, -35f, 70f, -70f)) {
+      val r = Math.toRadians(deg.toDouble()).toFloat()
+      val dir = Vector3(away.x * cos(r) - away.z * sin(r), 0f, away.x * sin(r) + away.z * cos(r))
+      val p = Vector3(pos.x + dir.x * dist, room.floorY, pos.z + dir.z * dist)
+      if (a != null) {
+        if (wet(a, p, halfWidth + 0.5f) || !dryPath(a, pos, p)) continue
+      } else if (!room.isFree(p.x, p.z, halfWidth * 0.6f, checkRoom = length < 6f)) continue
+      path.add(p)
+      if (a == null) homeSpot = p
+      state = State.WANDER
+      play(species.animWalk)
+      return
+    }
+    state = State.IDLE
+    idleTimer = 2f
+    play(species.animIdle)
   }
 
   /** 恐龙宝宝：孩子走远了（超过 1.8 米）就跟过去，停在孩子身边约 0.9 米处 */
@@ -789,13 +990,13 @@ class Dinosaur(
 
   /** 前面不远处有别的恐龙挡着 */
   private fun blockedByOther(): Boolean {
+    // 平时靠 avoidance() 提前绕开；真的贴到一起、对方又正挡在前面时才停下换方向
     val f = forward()
-    for (o in others()) {
-      if (o === this || o.state == State.GONE || o.species.airOrWater) continue
+    for (o in groundOthers()) {
       val d = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z)
       val dist = d.length()
       if (dist < 1e-3f) continue
-      if (dist < (length + o.length) * 0.4f + 0.5f && f.dot(d * (1f / dist)) > 0.35f) return true
+      if (gapTo(o).first < 0.2f && f.dot(d * (1f / dist)) > 0.6f) return true
     }
     return false
   }
@@ -1033,11 +1234,14 @@ class Dinosaur(
       path.removeFirst()
       return path.isEmpty()
     }
-    val desired = atan2(to.x, to.z)
+    // 前面快碰到别的恐龙：提前拐开、放慢
+    val (side, slow) = avoidance()
+    val steer = to * (1f / dist) + side
+    val desired = atan2(steer.x, steer.z)
     val diff = turn(desired, dt, if (allowBackTurn) 1.6f else 1f)
     // 方向差太多时先原地转身（走得很慢）
     val align = cos(diff).coerceAtLeast(0f)
-    val v = speed * (0.15f + 0.85f * align * align)
+    val v = speed * (0.15f + 0.85f * align * align) * slow
     pos = pos + forward() * min(dist, v * dt)
     // 走路动画按实际速度加快/放慢，脚步和移动对上（不在地上"滑"）
     val natural = species.strideSpeed * scale

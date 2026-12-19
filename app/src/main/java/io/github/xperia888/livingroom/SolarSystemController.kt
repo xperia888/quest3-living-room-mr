@@ -222,6 +222,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var locked = false
     /** 双手拉伸后的放大倍数（相对抓起时的大小） */
     var zoom = 1f
+    /** 抓起后还没开始讲解（拿稳 0.35 秒才讲，误碰一下不会把正在讲的打断） */
+    var narratePending = false
     /** 表面贴图（站上星球、日月食演示要用） */
     var bmp: Bitmap? = null
 
@@ -776,6 +778,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       return true
     }
     if (quiz.onPick(b.body.id, b.body.nameZh, b.body.nameEn, b.pos)) return true
+    b.narratePending = true
+    return false
+  }
+
+  private fun narrateBody(b: Body) {
+    b.narratePending = false
     val facts = b.body.facts
     if (facts.isNotEmpty()) {
       // 名字 + 卡片上的全部小知识（和卡片上的顺序一样）
@@ -785,7 +793,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         Log.w(TAG, "No TTS voice for ${narrator.lang}")
       }
     }
-    return false
   }
 
   // ---------------------------------------------------------------- 创建
@@ -1746,6 +1753,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
                   if (len > 0.55f) head.t + v * (0.55f / len) else handle
                 }
         b.popT = min(1f, b.popT + dt / POP_SECONDS)
+        if (b.narratePending && System.nanoTime() - b.lastGrabTime > 350_000_000L) narrateBody(b)
         updateStretch(b, holding)
         b.diameter = SolarLayout.lerp(b.layout.diameter, b.layout.inspectDiameter, backOut(b.popT)) * b.zoom
         // 放大版星球浮在手指正上方；从远处抓时快速飞过来
@@ -1837,6 +1845,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   }
 
   private fun onGrabEnd(b: Body) {
+    b.narratePending = false
     setVisible(b.inspect, false)
     setVisible(b.entity, !hidden)
     b.returnT = 0f

@@ -15,6 +15,7 @@ import com.meta.spatial.core.Pose
 import com.meta.spatial.core.Quaternion
 import com.meta.spatial.core.Vector3
 import com.meta.spatial.runtime.SceneMesh
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -24,6 +25,8 @@ import kotlin.math.sqrt
 
 class StandOnPlanet(
     private val kit: SceneKit,
+    /** 两只手的位置，以及是否正在捏合（或按着扳机） */
+    private val hands: () -> List<Pair<Vector3, Boolean>>,
     private val speak: (String, String) -> Unit,
     private val say: (List<Pair<String, String>>) -> Unit,
 ) {
@@ -65,6 +68,11 @@ class StandOnPlanet(
   private val au = mapOf("mercury" to 0.387f, "venus" to 0.723f, "earth" to 1f, "moon" to 1f, "mars" to 1.524f,
       "jupiter" to 5.2f, "saturn" to 9.58f, "uranus" to 19.2f, "neptune" to 30.05f, "pluto" to 39.5f)
 
+  companion object {
+    /** 地面大球的半径（米）：越小越能看出是圆的 */
+    private const val GROUND_R = 3.5f
+  }
+
   var selecting = false
     private set
   var standingOn: String? = null
@@ -73,7 +81,12 @@ class StandOnPlanet(
     get() = selecting || standingOn != null
 
   private var ground: Entity? = null
-  private var groundTex: FadeTexture? = null
+  private var groundRot = Quaternion()
+  /** 拨动后的惯性：绕哪根轴、每秒转几度 */
+  private var velAxis = Vector3(1f, 0f, 0f)
+  private var velDeg = 0f
+  private val lastHand = HashMap<Int, Vector3>()
+  private var hint: SceneKit.TextBoard? = null
   private var sky: Entity? = null
   private var skyTex: FadeTexture? = null
   private var sunDisc: Entity? = null
@@ -124,7 +137,8 @@ class StandOnPlanet(
     val zh = "你站在${nameZh}上！${w.zh}"
     val en = "You're standing on $nameEn! ${w.en}"
     ensureBoard().message(zh, en)
-    say(listOf("你站在" to "You're standing on", nameZh to nameEn, "上！" to "", w.zh to w.en))
+    say(listOf("你站在" to "You're standing on", nameZh to nameEn, "上！" to "", w.zh to w.en,
+        "捏住手指往前后左右拨，地面就会转，好像你在星球上走路。" to "Pinch and swipe to turn the ground, like walking on the planet."))
     val pct = (w.gravity * 100f + 0.5f).toInt()
     val kg = 30f * w.gravity
     val jump = 1f / w.gravity
@@ -132,53 +146,36 @@ class StandOnPlanet(
     val wen = "Weight: $pct% of Earth (a 30 kg kid weighs ${fmt(kg)} kg here) · jump ${fmt(jump)}× as high"
     val wb = weight ?: kit.TextBoard("stand/weight", 0.62f, 0.62f * 140f / 768f).also { weight = it }
     wb.set("$id") { Textures.noteTag(wzh, wen, width = 1536, height = 200) }
+    val hb = hint ?: kit.TextBoard("stand/hint", 0.62f, 0.62f * 140f / 768f).also { hint = it }
+    hb.set("hint") { Textures.noteTag("捏住手指往前后左右拨，地面就会转，好像你在星球上走路", "Pinch and swipe to turn the ground, like walking on the planet", width = 1536, height = 200) }
     return true
   }
 
   fun exit() {
     selecting = false
     standingOn = null
-    for (e in listOfNotNull(ground, sky, sunDisc, board?.entity, weight?.entity)) kit.setVisible(e, false)
+    for (e in listOfNotNull(ground, sky, sunDisc, board?.entity, weight?.entity, hint?.entity)) kit.setVisible(e, false)
   }
 
   private fun fmt(v: Float): String = if (v >= 10f) v.toInt().toString() else String.format(java.util.Locale.US, "%.1f", v)
 
   private fun buildGround(surface: Bitmap, w: World) {
     version++
-    // 从星球贴图赤道附近裁一块，放大成地面，再叠加细小的石子和起伏
-    val size = 512
-    val sw = surface.width
-    val sh = surface.height
-    val cropW = max(32, sw / 10)
-    val cropH = max(32, sh / 5)
-    val x0 = (sw * 0.37f).toInt()
-    val y0 = (sh / 2 - cropH / 2)
-    val crop = IntArray(cropW * cropH)
-    surface.getPixels(crop, 0, cropW, x0, y0, cropW, cropH)
-    val n = MoonSurface.ValueNoise(version * 13 + 5)
-    val tex =
-        FadeTexture(size, 0f) { x, y ->
-          val r = sqrt(x * x + y * y)
-          if (r >= 0.98f) 0
-          else {
-            val sx = ((x + 1f) / 2f * (cropW - 1)).coerceIn(0f, cropW - 1f)
-            val sy = ((y + 1f) / 2f * (cropH - 1)).coerceIn(0f, cropH - 1f)
-            val c = bilinear(crop, cropW, cropH, sx, sy)
-            val detail = if (w.solid) 0.7f + 0.6f * n.fbm(x * 30f, y * 30f, 0.3f, 4) else 0.85f + 0.3f * n.fbm(x * 6f, y * 6f, 0.3f, 3)
-            val pebble = if (w.solid && n.noise(x * 160f, y * 160f, 2.7f) > 0.82f) 0.75f else 1f
-            val k = detail * pebble
-            // 中间清楚，往外慢慢淡出到透明，还看得到客厅
-            val a = (1f - ((r - 0.45f) / 0.53f).coerceIn(0f, 1f)).let { it * it }
-            Color.argb((a * 255).toInt(), min(255, (Color.red(c) * k).toInt()), min(255, (Color.green(c) * k).toInt()), min(255, (Color.blue(c) * k).toInt()))
-          }
-        }
+    // 地面是一个半径 GROUND_R 米的大球（整颗星球的贴图），顶部刚好在脚下：
+    // 往远处看地面是弯的，像站在一颗小星球上；捏住手指拨动，球就跟着转，好像自己在星球上走
     val g = ground ?: kit.plainEntity("mesh://kit/empty").also { ground = it }
     val uri = "mesh://stand/ground/$version"
     kit.activity.registerMeshCreator(uri) { _: Entity ->
-      SceneMesh.quad(Vector3(-0.5f, -0.5f, 0f), Vector3(0.5f, 0.5f, 0f), kit.unlitMaterial(tex.create()))
+      val mat = com.meta.spatial.runtime.SceneMaterial(com.meta.spatial.runtime.SceneTexture(surface), com.meta.spatial.runtime.AlphaMode.OPAQUE)
+      mat.setRoughness(0.95f)
+      SceneMesh.sphere(0.5f, mat)
     }
     g.setComponent(com.meta.spatial.toolkit.Mesh(android.net.Uri.parse(uri), com.meta.spatial.toolkit.MeshCollision.NoCollision))
-    groundTex = tex
+    // 一开始让赤道朝上（贴图的两极在球的上下）
+    groundRot = Quaternion(90f, 0f, 0f)
+    velAxis = Vector3(1f, 0f, 0f)
+    velDeg = 0f
+    lastHand.clear()
 
     // 天空：罩住整个房间的半透明大球
     val skyColor = w.sky
@@ -218,6 +215,45 @@ class StandOnPlanet(
     return Color.rgb(mix(16), mix(8), mix(0))
   }
 
+  /**
+   * 捏住手指（或按扳机）前后左右拨：地面跟着手转（像用手拨地球仪），松手后带一点惯性慢慢停下。
+   * 气态行星没有地面：云海自己慢慢流动。
+   */
+  private fun updateDrag(dt: Float, id: String) {
+    var dragging = false
+    val hs = hands()
+    for ((i, h) in hs.withIndex()) {
+      val (pos, pinch) = h
+      if (!pinch || pos.y > 1.6f) {
+        lastHand.remove(i)
+        continue
+      }
+      val prev = lastHand[i]
+      lastHand[i] = pos
+      if (prev == null || dt <= 0f) continue
+      val d = Vector3(pos.x - prev.x, 0f, pos.z - prev.z)
+      val len = d.length()
+      if (len < 1e-5f || len > 0.3f) continue
+      // 手移动 10 cm，地面在脚下滑过约 30 cm
+      val deg = len * 3f / GROUND_R * 57.3f
+      val axis = SceneKit.UP.cross(d * (1f / len)).normalize()
+      groundRot = (Quaternion.fromAxisAngle(axis, deg) * groundRot).normalize()
+      velAxis = axis
+      velDeg = deg / dt
+      dragging = true
+    }
+    if (!dragging) {
+      if (worlds[id]?.solid == false) {
+        // 云海慢慢流动
+        velAxis = Vector3(0f, 0f, 1f)
+        velDeg = max(velDeg * exp(-1.5f * dt), 1.2f)
+      } else {
+        velDeg *= exp(-1.8f * dt)
+      }
+      if (abs(velDeg) > 0.01f) groundRot = (Quaternion.fromAxisAngle(velAxis, velDeg.coerceIn(-90f, 90f) * dt) * groundRot).normalize()
+    }
+  }
+
   fun tick(dt: Float, head: Pose, elapsed: Float) {
     val b = board
     if (!active || b == null) return
@@ -233,16 +269,22 @@ class StandOnPlanet(
       return
     }
     fade = min(1f, fade + dt / 1.2f)
-    groundTex?.setFade(fade)
     skyTex?.setFade(fade)
     val g = ground ?: return
     kit.setVisible(g, true)
-    // 气态行星：云海慢慢翻滚
-    val roll = if (worlds[id]?.solid == false) elapsed * 2f else 0f
-    kit.place(g, Vector3(feet.x, groundY, feet.z), Quaternion(-90f, 0f, 0f) * Quaternion(0f, 0f, roll), 9f)
+    updateDrag(dt, id)
+    val center = Vector3(feet.x, groundY - GROUND_R, feet.z)
+    // 出现时从脚下慢慢升上来
+    val rise = (1f - fade) * 0.6f
+    kit.place(g, center + SceneKit.UP * -rise, groundRot, GROUND_R * 2f)
     sky?.let {
       kit.setVisible(it, true)
       kit.place(it, Vector3(head.t.x, head.t.y, head.t.z), Quaternion(), 14f)
+    }
+    hint?.let {
+      kit.setVisible(it.entity, true)
+      val hp = cur + SceneKit.UP * -0.235f
+      kit.place(it.entity, hp, kit.facing(hp, head))
     }
     weight?.let {
       kit.setVisible(it.entity, true)

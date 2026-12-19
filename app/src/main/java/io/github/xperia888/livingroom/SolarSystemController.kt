@@ -122,7 +122,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     private val UP = Vector3(0f, 1f, 0f)
 
     /** 真实大小模式里太阳的直径（米） */
-    private const val TRUE_SUN_D = 0.6f
+    private const val TRUE_SUN_D = 0.45f
     /** 真实距离模式：每 1 AU 多少米（海王星约 1.5 m） */
     private const val DIST_SCALE = 0.05f
     /** 彗星绕太阳一圈的秒数 */
@@ -348,7 +348,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             ::speak,
             { narrator.isBusy() },
         )
-    stand = StandOnPlanet(kit, ::speak) { narrator.say(it) }
+    stand = StandOnPlanet(kit, ::handStates, ::speak) { narrator.say(it) }
     probe = ProbeMission(kit, ::locate, ::speak, { narrator.say(listOf(it), queue = true) }, { narrator.isBusy() })
 
     // 工具按钮：排在把手两边。左边：问答、时间、对比、语言；右边（换星系之后）：日月食、探测器、站上去
@@ -362,6 +362,19 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     buttons += ToolButton("stand", Color.rgb(230, 170, 255), 0.36f, { systemIndex == 0 && solarReady && !eclipse.active }) { toggleStand() }
     refreshButtonLabels()
   }
+
+  /** 两只手的位置和是否在捏合（手柄：扳机） */
+  private fun handStates(): List<Pair<Vector3, Boolean>> =
+      handEntities().mapNotNull { h ->
+        try {
+          val pinch =
+              h.hasComponent<Controller>() &&
+                  h.getComponent<Controller>().let { c -> c.isActive && (c.buttonState and (ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR)) != 0 }
+          handPos(h) to pinch
+        } catch (t: Throwable) {
+          null
+        }
+      }
 
   /** 只在太阳系、而且不在日月食演示、不站在星球上时可用 */
   private fun solarOnly(): Boolean = systemIndex == 0 && solarReady && !eclipse.active && stand.standingOn == null
@@ -623,18 +636,27 @@ class SolarSystemController(private val activity: AppSystemActivity) {
   private fun computeRow() {
     rowOffset.clear()
     val order = listOf("mercury", "venus", "earth", "moon", "mars", "jupiter", "saturn", "uranus", "neptune", "pluto")
-    var x = TRUE_SUN_D / 2f + 0.04f
+    // 太阳和第一颗行星之间留出一大段空，行星之间也拉开，名字一高一低错开，不会挤在一起
+    var x = TRUE_SUN_D / 2f + 0.14f
     var prevExt = 0f
-    for (id in order) {
+    rowIndex.clear()
+    for ((i, id) in order.withIndex()) {
       val cb = solarBody(id)?.body ?: continue
       val ext = max(0.004f, extentOf(cb, trueSizeD(cb)))
-      x += prevExt + ext + if (prevExt == 0f) 0f else 0.03f
+      x += prevExt + ext + if (prevExt == 0f) 0f else 0.055f
       rowOffset[id] = x
+      rowIndex[id] = i
       prevExt = ext
     }
+    // 整排（太阳左边缘到最后一颗）居中摆在太阳系原来的中心
+    rowMid = (x + prevExt - TRUE_SUN_D / 2f) / 2f
   }
 
+  private val rowIndex = HashMap<String, Int>()
+  private var rowMid = 0.25f
+
   private fun viewRight(): Vector3 {
+    barRight?.let { return it }
     val view = Vector3(center.x - lastHead.t.x, 0f, center.z - lastHead.t.z)
     return if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
   }
@@ -644,7 +666,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     if (!modeActive()) return null
     return when (scaleMode) {
       ScaleMode.TRUE_SIZE -> {
-        val sunPos = center - viewRight() * 0.25f
+        val sunPos = center - viewRight() * rowMid
         if (b.body.isSun) sunPos else sunPos + viewRight() * (rowOffset[b.body.id] ?: 0f)
       }
       ScaleMode.TRUE_DISTANCE -> {
@@ -1351,7 +1373,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     interactTimer = if (interacting) INTERACT_HOLD else max(0f, interactTimer - dt)
     timeScale = approach(timeScale, if (interactTimer > 0f) 0f else 1f, dt, 3f)
 
-    if (!bodies.any { it.held || it.hovered } && !moverHeld) adjustDistance(head, dt) else pinchStart = null
+    if (!bodies.any { it.held || it.hovered } && !moverHeld && !stand.active && !eclipse.active) adjustDistance(head, dt) else pinchStart = null
     updateMover(head, dt)
     updateButtons(head)
     updateWarp(head, dt)
@@ -1889,8 +1911,12 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       val showTag = !hidden && !warp.active && b !== cardBody && bodyShown(b) && (b.parent == null || b.hovered || modeActive())
       setVisible(b.tag, showTag)
       if (showTag) {
-        val p = b.pos + UP * (b.diameter / 2f + 0.045f)
+        val trueSize = modeActive() && scaleMode == ScaleMode.TRUE_SIZE && !b.body.isSun
+        // 真实大小一排里：名字小一点、一高一低错开
+        val lift = if (trueSize) (if ((rowIndex[b.body.id] ?: 0) % 2 == 0) 0.035f else 0.085f) else 0.045f
+        val p = b.pos + UP * (b.diameter / 2f + lift)
         b.tag.setComponent(Transform(Pose(p, facing(p, head))))
+        b.tag.setComponent(Scale(Vector3(if (trueSize) 0.6f else 1f)))
       }
       val showCard = b === cardBody
       setVisible(b.card, showCard)

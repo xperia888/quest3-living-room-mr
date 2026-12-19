@@ -264,6 +264,15 @@ object Textures {
             textAlign = Paint.Align.CENTER
             this.color = color
           }
+      // 字太长（例如"冥王星（矮行星）"）就缩小字号，免得两边被切掉
+      val maxW = width * 0.94f
+      val w = fill.measureText(text) + stroke.strokeWidth
+      if (w > maxW) {
+        val k = maxW / w
+        fill.textSize = size * k
+        stroke.textSize = size * k
+        stroke.strokeWidth = size * k * 0.16f
+      }
       canvas.drawText(text, width / 2f, baseline, stroke)
       canvas.drawText(text, width / 2f, baseline, fill)
     }

@@ -5,7 +5,7 @@
      把录音清单 app/src/main/assets/voice/lines.tsv 录成自然的中英文语音，
      存为 app/src/main/assets/voice/<zh|en>/<编号>.ogg（会删掉同编号的旧 .m4a / .wav 录音）。
 准备（只需一次）：
-  1. pip install sherpa-onnx soundfile numpy
+  1. pip install sherpa-onnx soundfile numpy espeakng-loader phonemizer-fork
   2. 下载并解压模型（约 300 MB）：
      https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
      解压到 tools/kokoro-multi-lang-v1_0/（tools/ 不提交到 git）
@@ -22,6 +22,112 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TSV = os.path.join(ROOT, "app", "src", "main", "assets", "voice", "lines.tsv")
 OUT = os.path.join(ROOT, "app", "src", "main", "assets", "voice")
+
+
+# ---------------------------------------------------------------- 文字整理
+# Kokoro 的英文发音靠词典：词典里没有的词（比如 Horizons、数字 2006）会被直接跳过，听起来"不完整"。
+# 所以先把数字、符号改写成单词，再用 espeak 给词典里没有的词补上发音。
+
+ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def num_words(n):
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return TENS[n // 10] + ("-" + ONES[n % 10] if n % 10 else "")
+    if n < 1000:
+        return ONES[n // 100] + " hundred" + (" " + num_words(n % 100) if n % 100 else "")
+    for div, name in ((10**9, "billion"), (10**6, "million"), (1000, "thousand")):
+        if n >= div:
+            return num_words(n // div) + " " + name + (" " + num_words(n % div) if n % div else "")
+    return str(n)
+
+
+def year_words(n):
+    if 2000 <= n < 2010:
+        return "two thousand" + (" " + ONES[n % 10] if n % 10 else "")
+    return num_words(n // 100) + " " + (num_words(n % 100) if n % 100 >= 10 else ("oh " + ONES[n % 100] if n % 100 else "hundred"))
+
+
+def normalize_en(t):
+    import re
+    t = t.replace("−", "minus ").replace("°C", " degrees Celsius").replace("km/h", " kilometers per hour")
+    t = re.sub(r"(\d)\s*km\b", r"\1 kilometers", t)
+    t = t.replace("°", " degrees").replace("×", " times").replace("%", " percent").replace("¼", " one quarter")
+    t = t.replace("·", ",").replace("=", " equals ").replace("——", ", ").replace("—", ", ")
+    t = t.replace("“", "").replace("”", "").replace('"', "").replace("(", ", ").replace(")", ",")
+    t = re.sub(r"\bAU\b", "A U", t)
+    t = re.sub(r"(\d),(\d{3})", r"\1\2", t)
+    t = re.sub(r"(\d)([a-z])\b", r"\1 \2", t)
+    t = re.sub(r"\b(1[5-9]\d\d|20\d\d)\b", lambda m: year_words(int(m.group(1))), t)
+    t = re.sub(r"(\d+)\.(\d+)", lambda m: num_words(int(m.group(1))) + " point " + " ".join(ONES[int(c)] for c in m.group(2)), t)
+    t = re.sub(r"\d+", lambda m: num_words(int(m.group(0))), t)
+    t = re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", " ", t)
+    t = re.sub(r"\s+,", ",", t)
+    return re.sub(r"\s+", " ", t).strip(" ,")
+
+
+def normalize_zh(t):
+    t = t.replace("“", "").replace("”", "").replace("「", "").replace("」", "").replace("（", "，").replace("）", "，")
+    t = t.replace("−", "零下").replace("°C", "摄氏度").replace("km/h", "千米每小时").replace("km", "千米").replace("×", "乘")
+    t = t.replace("°", "度").replace("%", "").replace("AU", "天文单位").replace("¼", "四分之一")
+    t = t.replace("·", "，").replace("=", "等于").replace("——", "，").replace("—", "，")
+    import re
+    t = re.sub(r"(\d),(\d{3})", r"\1\2", t)
+    return t
+
+
+# espeak 的 IPA → Kokoro（misaki）用的音标
+E2M = [("ʔn̩", "ʔn"), ("aɪ", "I"), ("aʊ", "W"), ("eɪ", "A"), ("oʊ", "O"), ("əʊ", "O"), ("ɔɪ", "Y"), ("tʃ", "ʧ"), ("dʒ", "ʤ"),
+       ("ɚ", "əɹ"), ("ɝ", "ɜɹ"), ("r", "ɹ"), ("ɐ", "ə"), ("ː", ""), ("ɾ", "T"), ("ʔ", "t"), ("ᵻ", "ɪ"), ("ɬ", "l"), ("x", "k"), ("ç", "k"), ("e", "A")]
+
+
+def augment_lexicon(base_lexicons, texts, tokens_file, out_path):
+    """给英文词典补上缺的词；返回新的词典路径（失败就返回原词典）"""
+    import re
+    known = set()
+    for lp in base_lexicons:
+        with open(lp, encoding="utf-8") as f:
+            for line in f:
+                w = line.split(" ", 1)[0]
+                if w:
+                    known.add(w.lower())
+    valid = set()
+    with open(tokens_file, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                valid.add(line.split()[0] if not line.startswith(" ") else " ")
+    words = set()
+    for t in texts:
+        for w in re.findall(r"[A-Za-z']+", t):
+            if w.lower() not in known:
+                words.add(w.lower())
+    if not words:
+        return None
+    try:
+        import espeakng_loader
+        from phonemizer.backend.espeak.wrapper import EspeakWrapper
+        EspeakWrapper.set_library(espeakng_loader.get_library_path())
+        EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+        from phonemizer import phonemize
+    except Exception as e:
+        print(f"（没有 espeak，{len(words)} 个词典外的英文词可能读不出来：pip install espeakng-loader phonemizer-fork）{e}")
+        return None
+    ws = sorted(words)
+    ipa = phonemize(ws, language="en-us", backend="espeak", with_stress=True, preserve_punctuation=False, strip=True)
+    added = 0
+    with open(out_path, "w", encoding="utf-8") as f:
+        for w, p in zip(ws, ipa):
+            for a, b in E2M:
+                p = p.replace(a, b)
+            toks = [c for c in p.replace(" ", "") if c in valid]
+            if toks:
+                f.write(w + " " + " ".join(toks) + "\n")
+                added += 1
+    print(f"英文词典补了 {added} 个词：{', '.join(ws[:30])}{' ...' if len(ws) > 30 else ''}")
+    return out_path
 
 
 def main():
@@ -42,7 +148,21 @@ def main():
     d = a.model_dir
     if not os.path.exists(os.path.join(d, "model.onnx")):
         sys.exit(f"找不到模型：{d}\\model.onnx（请先下载解压 kokoro-multi-lang-v1_0）")
-    lex = ",".join(p for p in [os.path.join(d, "lexicon-us-en.txt"), os.path.join(d, "lexicon-zh.txt")] if os.path.exists(p))
+    rows = []
+    with open(TSV, encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t", 2)
+            if len(parts) == 3 and (a.lang == "all" or parts[0] == a.lang):
+                rows.append(parts)
+    en_lex = os.path.join(d, "lexicon-us-en.txt")
+    zh_lex = os.path.join(d, "lexicon-zh.txt")
+    # 中文句子里也会夹英文（TRAPPIST-1 之类），所以中英文的英文词都要补
+    os.makedirs(os.path.join(ROOT, "tools"), exist_ok=True)
+    extra = augment_lexicon(
+        [en_lex], [normalize_en(t) if l == "en" else t for l, _, t in rows], os.path.join(d, "tokens.txt"),
+        os.path.join(ROOT, "tools", "lexicon-extra-en.txt"),
+    )
+    lex = ",".join(p for p in [en_lex, extra, zh_lex] if p and os.path.exists(p))
     kokoro = dict(
         model=os.path.join(d, "model.onnx"),
         voices=os.path.join(d, "voices.bin"),
@@ -69,12 +189,6 @@ def main():
         sys.exit("模型配置无效，请检查模型文件是否完整")
     tts = sherpa_onnx.OfflineTts(cfg)
 
-    rows = []
-    with open(TSV, encoding="utf-8") as f:
-        for line in f:
-            parts = line.rstrip("\n").split("\t", 2)
-            if len(parts) == 3 and (a.lang == "all" or parts[0] == a.lang):
-                rows.append(parts)
     done = skipped = failed = 0
     for lang, key, text in rows:
         out_dir = os.path.join(OUT, lang)
@@ -85,7 +199,8 @@ def main():
             continue
         try:
             sid = a.zh_voice if lang == "zh" else a.en_voice
-            audio = tts.generate(text, sid=sid, speed=a.speed)
+            spoken = normalize_zh(text) if lang == "zh" else normalize_en(text)
+            audio = tts.generate(spoken, sid=sid, speed=a.speed)
             samples = np.asarray(audio.samples, dtype=np.float32)
             if samples.size == 0:
                 raise RuntimeError("没有生成声音")

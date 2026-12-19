@@ -3,7 +3,7 @@
 //   - 捏一下"站上去"按钮，再抓起一颗星球：脚下的地板变成这颗星球的地面（中间清楚、边缘慢慢淡出，还看得到客厅），
 //     整个房间罩上这颗星球的天空颜色（火星是黄褐色，月球和水星是黑色），天上挂着从那里看到的太阳（离得越远越小）；
 //   - 面前的牌子告诉你：在这里你的体重是地球上的百分之几、能跳多高、温度多少；
-//   - 木星、土星、天王星、海王星没有可以站的地面：脚下是翻滚的云海，牌子会解释；太阳不能站。
+//   - 木星、土星、天王星、海王星没有可以站的地面：脚下是翻滚的云海；太阳脚下是发光翻滚的气体，牌子会解释。
 // 数据来源：NASA Planetary Fact Sheet（表面重力、平均温度）。
 
 package io.github.xperia888.livingroom
@@ -38,10 +38,14 @@ class StandOnPlanet(
       val sky: Int,
       val zh: String,
       val en: String,
+      /** 地面自己发光（太阳） */
+      val glow: Boolean = false,
   )
 
   private val worlds =
       mapOf(
+          "sun" to World(27.9f, false, Color.argb(110, 255, 150, 40),
+              "其实太阳没有坚硬的地面，全是 5,500°C 的发光气体，在脚下翻滚。真实世界里，没有人能靠近太阳。", "The Sun has no solid ground. It's all glowing gas at 5,500°C, boiling under your feet. In real life, nobody could get close to the Sun.", glow = true),
           "mercury" to World(0.38f, true, Color.argb(120, 0, 0, 0),
               "水星没有空气，天空是黑色的，白天 430°C，晚上 −180°C。", "Mercury has no air, so the sky is black. Days are 430°C and nights are −180°C."),
           "venus" to World(0.90f, true, Color.argb(110, 210, 160, 60),
@@ -121,9 +125,8 @@ class StandOnPlanet(
     selecting = false
     val w = worlds[id]
     if (w == null) {
-      val (zh, en) =
-          if (id == "sun") "太阳表面有 5,500°C，没有人能站上去！换一颗星球试试。" to "The Sun's surface is 5,500°C. Nobody can stand there! Try another planet."
-          else "这颗星球太远了，我们还不知道它的地面是什么样。换一颗太阳系的星球试试！" to "This world is too far away to know its ground. Try a planet in our Solar System!"
+      val zh = "这颗星球太远了，我们还不知道它的地面是什么样。换一颗太阳系的星球试试！"
+      val en = "This world is too far away to know its ground. Try a planet in our Solar System!"
       ensureBoard().message(zh, en)
       speak(zh, en)
       selecting = true
@@ -131,7 +134,8 @@ class StandOnPlanet(
     }
     standingOn = id
     feet = Vector3(head.t.x, 0f, head.t.z)
-    groundY = if (w.solid) 0.004f else -0.25f
+    // 地面顶部比地板略低一点：Quest 的地板高度可能有几厘米误差，宁低勿高，免得脚被"埋"起来
+    groundY = if (w.solid) -0.08f else -0.3f
     fade = 0f
     buildGround(surface, w)
     val zh = "你站在${nameZh}上！${w.zh}"
@@ -142,8 +146,10 @@ class StandOnPlanet(
     val pct = (w.gravity * 100f + 0.5f).toInt()
     val kg = 30f * w.gravity
     val jump = 1f / w.gravity
-    val wzh = "体重：地球上的 $pct%（30 公斤的小朋友在这里是 ${fmt(kg)} 公斤）· 能跳 ${fmt(jump)} 倍高"
-    val wen = "Weight: $pct% of Earth (a 30 kg kid weighs ${fmt(kg)} kg here) · jump ${fmt(jump)}× as high"
+    val jumpZh = if (jump < 0.5f) "跳起来只有地球上的 1/${(w.gravity + 0.5f).toInt()} 高" else "能跳 ${fmt(jump)} 倍高"
+    val jumpEn = if (jump < 0.5f) "jump only 1/${(w.gravity + 0.5f).toInt()} as high" else "jump ${fmt(jump)}× as high"
+    val wzh = "体重：地球上的 $pct%（30 公斤的小朋友在这里是 ${fmt(kg)} 公斤）· $jumpZh"
+    val wen = "Weight: $pct% of Earth (a 30 kg kid weighs ${fmt(kg)} kg here) · $jumpEn"
     val wb = weight ?: kit.TextBoard("stand/weight", 0.62f, 0.62f * 140f / 768f).also { weight = it }
     wb.set("$id") { Textures.noteTag(wzh, wen, width = 1536, height = 200) }
     val hb = hint ?: kit.TextBoard("stand/hint", 0.62f, 0.62f * 140f / 768f).also { hint = it }
@@ -166,7 +172,10 @@ class StandOnPlanet(
     val g = ground ?: kit.plainEntity("mesh://kit/empty").also { ground = it }
     val uri = "mesh://stand/ground/$version"
     kit.activity.registerMeshCreator(uri) { _: Entity ->
-      val mat = com.meta.spatial.runtime.SceneMaterial(com.meta.spatial.runtime.SceneTexture(surface), com.meta.spatial.runtime.AlphaMode.OPAQUE)
+      val tex = com.meta.spatial.runtime.SceneTexture(surface)
+      val mat =
+          if (w.glow) com.meta.spatial.runtime.SceneMaterial(tex, com.meta.spatial.runtime.AlphaMode.OPAQUE, com.meta.spatial.runtime.SceneMaterial.UNLIT_SHADER)
+          else com.meta.spatial.runtime.SceneMaterial(tex, com.meta.spatial.runtime.AlphaMode.OPAQUE)
       mat.setRoughness(0.95f)
       SceneMesh.sphere(0.5f, mat)
     }
@@ -292,7 +301,7 @@ class StandOnPlanet(
       kit.place(it.entity, wp, kit.facing(wp, head))
     }
     sunDisc?.let {
-      kit.setVisible(it, true)
+      kit.setVisible(it, id != "sun")
       // 天上的太阳：在地球上看约 0.5°，离太阳越远越小（最小也画成一个亮点）
       val dist = 6f
       val ang = 0.0093f / (au[id] ?: 1f)

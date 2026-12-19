@@ -121,6 +121,13 @@ class SolarSystemController(private val activity: AppSystemActivity) {
 
     private val UP = Vector3(0f, 1f, 0f)
 
+    /**
+     * "捏合"：手势追踪时左手食指捏合 = ButtonX、右手 = ButtonA（Meta 文档）；手柄用扳机。
+     * 以前只认扳机，所以用手捏合拖动地面、双手推拉、双手拉伸都没反应。
+     */
+    private val PINCH_BITS =
+        ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR or ButtonBits.ButtonX or ButtonBits.ButtonA
+
     /** 真实大小模式里太阳的直径（米） */
     private const val TRUE_SUN_D = 0.45f
     /** 真实距离模式：每 1 AU 多少米（海王星约 1.5 m） */
@@ -369,7 +376,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         try {
           val pinch =
               h.hasComponent<Controller>() &&
-                  h.getComponent<Controller>().let { c -> c.isActive && (c.buttonState and (ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR)) != 0 }
+                  h.getComponent<Controller>().let { c -> c.isActive && (c.buttonState and PINCH_BITS) != 0 }
           handPos(h) to pinch
         } catch (t: Throwable) {
           null
@@ -1430,7 +1437,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         val st = c.buttonState
         if (st and (ButtonBits.ButtonThumbLU or ButtonBits.ButtonThumbRU) != 0) stick += 1f
         if (st and (ButtonBits.ButtonThumbLD or ButtonBits.ButtonThumbRD) != 0) stick -= 1f
-        if (st and (ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR) != 0) pinches++
+        if (st and PINCH_BITS != 0) pinches++
       } catch (t: Throwable) {
         // 组件可能刚被回收，跳过
       }
@@ -1623,7 +1630,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
           if (!other.hasComponent<Controller>()) false
           else {
             val c = other.getComponent<Controller>()
-            c.isActive && (c.buttonState and (ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR)) != 0
+            c.isActive && (c.buttonState and PINCH_BITS) != 0
           }
         } catch (t: Throwable) {
           false

@@ -35,6 +35,9 @@ import com.meta.spatial.runtime.SceneTexture
 import com.meta.spatial.toolkit.Animated
 import com.meta.spatial.toolkit.AppSystemActivity
 import com.meta.spatial.toolkit.AvatarBody
+import com.meta.spatial.toolkit.Controller
+import com.meta.spatial.toolkit.ControllerType
+import com.meta.spatial.runtime.ButtonBits
 import com.meta.spatial.toolkit.Mesh
 import com.meta.spatial.toolkit.MeshCollision
 import com.meta.spatial.toolkit.PlaybackState
@@ -338,6 +341,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
     touchCooldown = max(0f, touchCooldown - dt)
     val hands = handPositions()
+    detectShelfReset(head, hands, dt)
 
     updateShelf(head, dt, hands)
     // 刚启动时手的位置还不准（会误触展台），等 2 秒、并等房间读完（最多 8 秒）
@@ -478,29 +482,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       shelfPos = targetPos
       shelfYaw = targetYaw
     } else {
-      // 手在展台附近时不动；走开或转身比较多、持续 1.5 秒以上才慢慢跟过来
-      val handNear = hands.any { (it - cur).length() < 0.5f }
-      var dYaw = targetYaw - shelfYaw
-      while (dYaw > Math.PI) dYaw -= (2 * Math.PI).toFloat()
-      while (dYaw < -Math.PI) dYaw += (2 * Math.PI).toFloat()
-      val far = (targetPos - cur).length() > 0.35f || abs(dYaw) > Math.toRadians(40.0)
-      // 有恐龙、孩子走开去绕着恐龙看时，展台像博物馆的展台一样留在原地；
-      // 展台在视野外超过 10 秒（找不到它了）才跟过来
-      val headFlat = Vector3(head.t.x, cur.y, head.t.z)
-      val awayFromShelf = current != null && (cur - headFlat).length() > 1.0f
-      val toShelf = room.flat(cur - head.t)
-      shelfOutOfView = if (awayFromShelf && toShelf.dot(fwd) < 0.26f) shelfOutOfView + dt else 0f
-      // 孩子走开后站定 2.5 秒（比如看完恐龙），展台就回到孩子身边
-      val anchored = awayFromShelf && shelfOutOfView < 5f && userStillT < 2.5f
-      shelfDrift = if (far && !handNear && !anchored) shelfDrift + dt else 0f
+      // 展台固定在原地（不再自己跟着跑）；要拿回面前：双手举过头顶 1 秒，或按手柄 A/B/X/Y，或系统回正
       // 当前位置在家具里面（例如房间刚读完）：马上抬上去
       liftAboveFurniture(cur, head)?.let { shelfPos = cur.lerp(it, 1f - exp(-6f * dt)) }
-      if (shelfDrift > 1.5f) {
-        val k = 1f - exp(-2.5f * dt)
-        shelfPos = cur.lerp(targetPos, k)
-        shelfYaw += dYaw * k
-        if ((targetPos - shelfPos!!).length() < 0.03f && abs(dYaw) < 0.03f) shelfDrift = 0f
-      }
     }
     layoutShelf(head)
   }
@@ -789,6 +773,38 @@ class DinoMuseum(private val activity: AppSystemActivity) {
    * 按住 Meta 键回正后，头的位置/朝向会突然跳一下（世界锁定校正时也会）。
    * 发现跳变就把展台立刻放回孩子面前。
    */
+  private var raiseT = 0f
+  private var lastButtons = 0
+
+  /** 把展台叫回孩子面前 */
+  private fun resetShelf(why: String) {
+    Log.i(TAG, "shelf reset: $why")
+    shelfPos = null
+    shelfDrift = 0f
+    shelfOutOfView = 0f
+  }
+
+  /** 双手举过头顶停 1 秒，或者按手柄 A/B/X/Y：展台回到面前 */
+  private fun detectShelfReset(head: Pose, hands: List<Vector3>, dt: Float) {
+    raiseT = if (hands.size == 2 && hands.all { it.y > head.t.y + 0.08f }) raiseT + dt else 0f
+    if (raiseT > 1.0f) {
+      raiseT = -2f // 放下手之前不重复触发
+      resetShelf("hands up")
+    }
+    try {
+      val body = avatarBody() ?: return
+      var b = 0
+      for (h in listOf(body.leftHand, body.rightHand)) if (h.hasComponent<Controller>()) {
+        val c = h.getComponent<Controller>()
+        if (c.type == ControllerType.CONTROLLER) b = b or c.buttonState
+      }
+      val mask = ButtonBits.ButtonA or ButtonBits.ButtonB or ButtonBits.ButtonX or ButtonBits.ButtonY
+      val pressed = b and mask and lastButtons.inv()
+      lastButtons = b
+      if (pressed != 0) resetShelf("controller")
+    } catch (_: Throwable) {}
+  }
+
   private fun detectRecenter(head: Pose) {
     val f = head.forward()
     val yaw = atan2(f.x, f.z)
@@ -800,9 +816,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       val jump = Vector3(head.t.x - lp.x, 0f, head.t.z - lp.z).length()
       if (jump > 0.3f || abs(dy) > Math.toRadians(35.0)) {
         Log.i(TAG, "recenter detected: jump=$jump yaw=${Math.toDegrees(dy.toDouble())}")
-        shelfPos = null
-        shelfDrift = 0f
-        shelfOutOfView = 0f
+        resetShelf("recenter")
         room.refreshIfMoved()
         // 远古世界：回正后重新把场景放到孩子脚下、面前
         if (world.on) setWorld(true, head)
@@ -979,7 +993,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       if (currentMsg == Msg.WORLD || currentMsg == Msg.CAREFUL) hideMessage()
     }
     worldBtn.set(worldButtonBitmap())
-    shelfPos = null
+    // 切换客厅/远古世界时展台留在原地，不跳
   }
 
   /**

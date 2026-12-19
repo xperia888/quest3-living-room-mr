@@ -236,8 +236,8 @@ const ground = new Geo();
 }
 // 水面：湖（扇形）+ 河（沿河道的带子），y = 0
 const water = new Geo();
-{ const segs = 96; const c = water.v([LAKE[0], 0, LAKE[2]], [0, 1, 0], [LAKE[0] / 9, LAKE[2] / 9]); const ring = [];
-  for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const rr = lakeEdge(a) + 0.8; { const X = LAKE[0] + Math.sin(a) * rr, Z = LAKE[2] + Math.cos(a) * rr; ring.push(water.v([X, 0, Z], [0, 1, 0], [X / 9, Z / 9])); } }
+{ const segs = 96; const c = water.v([LAKE[0], 0.04, LAKE[2]], [0, 1, 0], [LAKE[0] / 9, LAKE[2] / 9]); const ring = [];
+  for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const rr = lakeEdge(a) + 0.8; { const X = LAKE[0] + Math.sin(a) * rr, Z = LAKE[2] + Math.cos(a) * rr; ring.push(water.v([X, 0.04, Z], [0, 1, 0], [X / 9, Z / 9])); } }
   for (let s = 0; s < segs; s++) water.tri(c, ring[(s + 1) % segs], ring[s]);
   // 河：每 1 米一段
   const pts = []; for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const n = Math.ceil(Math.hypot(bx - ax, bz - az)); for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
@@ -245,7 +245,7 @@ const water = new Geo();
   for (let i = 0; i < pts.length; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]; const len = Math.hypot(b[0] - a[0], b[1] - a[1]); const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len;
     const hw = RIVER_HW * (1 + 0.15 * Math.sin(pts[i][0] * 0.11 + pts[i][1] * 0.07)) + 1.0;
     const LX = pts[i][0] + nx * hw, LZ = pts[i][1] + nz * hw, RX = pts[i][0] - nx * hw, RZ = pts[i][1] - nz * hw;
-    const l = water.v([LX, 0, LZ], [0, 1, 0], [LX / 9, LZ / 9]), r = water.v([RX, 0, RZ], [0, 1, 0], [RX / 9, RZ / 9]);
+    const l = water.v([LX, 0.04, LZ], [0, 1, 0], [LX / 9, LZ / 9]), r = water.v([RX, 0.04, RZ], [0, 1, 0], [RX / 9, RZ / 9]);
     if (prev) { water.tri(prev[0], prev[1], r); water.tri(prev[0], r, l); } prev = [l, r]; }
 }
 // 岸边：一圈湿泥 + 碎石的带子（贴着地面，向陆地一侧渐隐），让水和草地之间有自然过渡
@@ -299,8 +299,9 @@ for (const [key, e] of phGeos) {
 const mPlant = doc.createMaterial('plants').setBaseColorTexture(aTex).setRoughnessFactor(0.92).setMetallicFactor(0).setDoubleSided(true);
 const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.25, 0.31, 0.32, 1]).setRoughnessFactor(1).setMetallicFactor(0);
 const wTex = tex(waterTex, 'water'), sTex = doc.createTexture('shore').setImage(shoreTex).setMimeType('image/png');
-const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.85, 0.95, 1.0, 0.80]).setEmissiveTexture(wTex).setEmissiveFactor([0.30, 0.34, 0.36])
-  .setAlphaMode('BLEND').setRoughnessFactor(0.08).setMetallicFactor(0).setDoubleSided(true);
+const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.42, 0.58, 0.62, 1]).setEmissiveTexture(wTex).setEmissiveFactor([0.16, 0.22, 0.25])
+  // 不透明：Quest 上半透明的水被天空盒盖掉、看不到湖
+  .setAlphaMode('OPAQUE').setRoughnessFactor(0.08).setMetallicFactor(0).setDoubleSided(true);
 const mShore = doc.createMaterial('shore').setBaseColorTexture(sTex).setAlphaMode('BLEND').setRoughnessFactor(0.85).setMetallicFactor(0);
 const scene = doc.createScene('world'); const root = doc.createNode('prehistoric'); scene.addChild(root);
 let tris = 0;

@@ -1,7 +1,7 @@
 // 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoWorld.kt
 // 作用："远古世界"：把透视关掉，换成一亿年前的虚拟场景——
 //   - 天空：assets/textures/sky_prehistoric.jpg（程序生成的天空、云、太阳光晕），贴在一个大球的内侧；
-//   - 大地：assets/models/world/prehistoric.glb（程序生成：苔藓泥土地面、蕨类、苏铁、树蕨、南洋杉、木贼、
+//   - 大地：assets/models/world/prehistoric_v2.glb（程序生成：苔藓泥土地面、蕨类、苏铁、树蕨、南洋杉、木贼、
 //     岩石、一个湖、远处一圈山和一座冒烟的火山）。孩子站的地方周围 4 米是空地；
 //   - 安全：远古世界里看不到真实房间，孩子走到离墙或家具不到约 0.45 米时，自动切回透视（看得到真实房间），
 //     离开后再切回远古世界。
@@ -34,6 +34,9 @@ import kotlin.math.sqrt
 
 class DinoWorld(private val activity: AppSystemActivity) {
   companion object {
+    private const val OB_N = 320
+    private const val OB_CELL = 0.5f
+    private const val OB_O = -80f
     private const val TAG = "DinoWorld"
     private const val SKY_URI = "mesh://dino/sky-prehistoric"
     /** 天空球半径（米）：比最远的山和火山（约 710 米）还远 */
@@ -83,7 +86,7 @@ class DinoWorld(private val activity: AppSystemActivity) {
     land =
         Entity.create(
             listOf(
-                Mesh(Uri.parse("apk:///models/world/prehistoric.glb"), MeshCollision.NoCollision),
+                Mesh(Uri.parse("apk:///models/world/prehistoric_v2.glb"), MeshCollision.NoCollision),
                 Transform(Pose(Vector3(0f, -50f, 0f))),
                 Scale(Vector3(1f)),
                 Visible(false),
@@ -132,6 +135,37 @@ class DinoWorld(private val activity: AppSystemActivity) {
     land?.setComponent(Visible(show))
     sky?.setComponent(Visible(show))
     activity.scene.enablePassthrough(!show)
+  }
+
+  /** 石头、树干、树桩的地图（tools/world/obstacles.mjs 生成）：320×320 格，每格 0.5 米，场景坐标 -80～+80 */
+  private val obstacles: ByteArray? by lazy {
+    try {
+      activity.assets.open("models/world/obstacles.bin").use { it.readBytes() }.takeIf { it.size == OB_N * OB_N }
+    } catch (t: Throwable) {
+      Log.w(TAG, "no obstacle map", t)
+      null
+    }
+  }
+
+  /** 世界坐标 (x,z) 周围 r 米内有没有石头/树干（恐龙走不过去） */
+  fun blocked(x: Float, z: Float, r: Float): Boolean {
+    val g = obstacles ?: return false
+    val l = toLocal(Vector3(x, 0f, z))
+    val i0 = ((l.x - r - OB_O) / OB_CELL).toInt()
+    val i1 = ((l.x + r - OB_O) / OB_CELL).toInt()
+    val j0 = ((l.z - r - OB_O) / OB_CELL).toInt()
+    val j1 = ((l.z + r - OB_O) / OB_CELL).toInt()
+    for (j in j0..j1) {
+      if (j < 0 || j >= OB_N) continue
+      for (i in i0..i1) {
+        if (i < 0 || i >= OB_N) continue
+        if (g[j * OB_N + i].toInt() == 0) continue
+        val cx = OB_O + (i + 0.5f) * OB_CELL - l.x
+        val cz = OB_O + (j + 0.5f) * OB_CELL - l.z
+        if (cx * cx + cz * cz <= (r + OB_CELL * 0.5f) * (r + OB_CELL * 0.5f)) return true
+      }
+    }
+    return false
   }
 
   /** 场景里的坐标 → 世界坐标 */

@@ -300,9 +300,9 @@ const mPlant = doc.createMaterial('plants').setBaseColorTexture(aTex).setRoughne
 const mHaze = doc.createMaterial('hills').setBaseColorFactor([0.25, 0.31, 0.32, 1]).setRoughnessFactor(1).setMetallicFactor(0);
 // 水面用 water.jpg（深蓝 + 天光倒影波纹，可平铺）；颜色太暗会被看成地面
 const wTex = tex(new Uint8Array(fs.readFileSync(new URL('./water.jpg', import.meta.url).pathname)), 'water'), sTex = doc.createTexture('shore').setImage(shoreTex).setMimeType('image/png');
-const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.7, 0.8, 0.85, 1]).setEmissiveTexture(wTex).setEmissiveFactor([0.6, 0.66, 0.7])
-  // 不透明：Quest 上半透明的水被天空盒盖掉、看不到湖
-  .setAlphaMode('OPAQUE').setRoughnessFactor(0.05).setMetallicFactor(0).setDoubleSided(true);
+const mWater = doc.createMaterial('water').setBaseColorTexture(wTex).setBaseColorFactor([0.35, 0.45, 0.5, 1]).setEmissiveTexture(wTex).setEmissiveFactor([0.95, 1.0, 1.0])
+  // 不透明、粗糙、靠自发光显色：Quest 上光滑的水面会整片反射环境光，看起来像地面
+  .setAlphaMode("OPAQUE").setRoughnessFactor(0.9).setMetallicFactor(0).setDoubleSided(true);
 const mShore = doc.createMaterial('shore').setBaseColorTexture(sTex).setAlphaMode('BLEND').setRoughnessFactor(0.85).setMetallicFactor(0);
 const scene = doc.createScene('world'); const root = doc.createNode('prehistoric'); scene.addChild(root);
 let tris = 0;

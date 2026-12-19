@@ -58,6 +58,8 @@ class Dinosaur(
       val water: ((Float, Float) -> Float)? = null,
       /** 河道中心线（世界坐标） */
       var river: List<Vector3> = emptyList(),
+      /** (x, z, 半径)：周围有没有石头、树干（世界坐标）；null = 没有障碍物地图 */
+      val blocked: ((Float, Float, Float) -> Boolean)? = null,
   ) {
     /** 整个世界平移（"走一走"） */
     fun shift(d: Vector3) {
@@ -447,8 +449,8 @@ class Dinosaur(
       tickSwimmer(dt, user, frozen)
       return
     }
-    // 地面高度可能在房间对齐后变化：每帧都贴着地面
-    pos = Vector3(pos.x, room.floorY, pos.z)
+    // 地面高度可能在房间对齐后变化：每帧都贴着地面（棘龙走进浅水时跟着湖底往下沉，腿在水下）
+    pos = Vector3(pos.x, room.floorY - wadeSink(), pos.z)
     val uf = Vector3(user.x, room.floorY, user.z)
     val anchor = userAnchor
     if (anchor == null || (uf - anchor).length() > 0.3f) {
@@ -901,7 +903,7 @@ class Dinosaur(
       }
       State.WANDER -> {
         if (maybeFlee(user) || fleeFromPredator(a)) return
-        if (blockedByOther()) {
+        if (blockedByOther() || solidAhead(a)) {
           // 前面有别的恐龙：停下来，过一会儿换个方向
           path.clear()
           state = State.IDLE
@@ -954,8 +956,9 @@ class Dinosaur(
       val lk = a.lake
       if (species.id == "spinosaurus" && lk != null) {
         // 棘龙喜欢在湖边转悠
+        // 棘龙是半水生的：一半时间走进湖边浅水里（像在捉鱼），一半时间在岸上
         val ang = Random.nextFloat() * 2f * PI.toFloat()
-        val r = a.lakeR * 1.12f + 1.5f + Random.nextFloat() * 4f
+        val r = if (Random.nextBoolean()) a.lakeR - 0.5f - Random.nextFloat() * 2.5f else a.lakeR * 1.12f + 1.5f + Random.nextFloat() * 4f
         p = Vector3(lk.x + sin(ang) * r, room.floorY, lk.z + cos(ang) * r)
       } else {
         val ang = curAng + (Random.nextFloat() * 2f - 1f) * 1.1f
@@ -973,7 +976,11 @@ class Dinosaur(
   }
 
   private fun wildSpotOk(a: WildArea, p: Vector3, user: Vector3): Boolean {
-    if (wet(a, p, halfWidth + 0.8f) || !dryPath(a, pos, p)) return false
+    if (wader) {
+      // 棘龙可以下到浅水（离岸 3.5 米以内），不去深水
+      val w = a.water?.invoke(p.x, p.z) ?: 1f
+      if (w < -3.5f || solid(a, p, halfWidth + 0.4f) || !dryPath(a, pos, p)) return false
+    } else if (wet(a, p, halfWidth + 0.8f) || solid(a, p, halfWidth + 0.4f) || !dryPath(a, pos, p)) return false
     val toUser = Vector3(p.x - user.x, 0f, p.z - user.z).length()
     if (toUser < (if (length < 3f) 2.5f else 3f + front)) return false
     for (o in others()) {
@@ -991,15 +998,42 @@ class Dinosaur(
     return Vector3(p.x - lake.x, 0f, p.z - lake.z).length() < a.lakeR + margin
   }
 
-  /** 从 from 直线走到 to，一路都不下水（陆地恐龙不过河） */
+  /** 浅水里湖底比岸低多少（米），和 tools/world/gen.mjs 的 groundH 大致一致 */
+  private fun wadeSink(): Float {
+    val a = area ?: return 0f
+    if (!wader || !wild) return 0f
+    val w = a.water?.invoke(pos.x, pos.z) ?: return 0f
+    if (w >= 0.6f) return 0f
+    val t = ((0.6f - w) / 3.1f).coerceIn(0f, 1f)
+    return min(1.4f, 0.4f + max(0f, -w) * 0.35f) * t * t * (3f - 2f * t)
+  }
+
+  /** 会下浅水的（棘龙） */
+  private val wader: Boolean get() = species.id == "spinosaurus"
+
+  /** p 点周围 r 米内有石头、树干 */
+  private fun solid(a: WildArea, p: Vector3, r: Float): Boolean = a.blocked?.invoke(p.x, p.z, r) == true
+
+  /** 从 from 直线走到 to，一路都不下水（陆地恐龙不过河）、不穿过石头和树干 */
   private fun dryPath(a: WildArea, from: Vector3, to: Vector3): Boolean {
     val d = Vector3(to.x - from.x, 0f, to.z - from.z)
-    val n = (d.length() / 1.5f).toInt()
+    val len = d.length()
+    val n = (len / 0.5f).toInt()
+    val body = halfWidth * 0.7f
     for (i in 1 until n) {
       val t = i.toFloat() / n
-      if (wet(a, Vector3(from.x + d.x * t, 0f, from.z + d.z * t), halfWidth * 0.5f)) return false
+      val p = Vector3(from.x + d.x * t, 0f, from.z + d.z * t)
+      if (i % 3 == 0 && (if (wader) (a.water?.invoke(p.x, p.z) ?: 1f) < -3.5f else wet(a, p, halfWidth * 0.5f))) return false
+      // 起点附近已经挨着的东西不算（不然站在树旁边就永远走不了）
+      if (len * t > halfWidth + 0.6f && solid(a, p, body)) return false
     }
     return true
+  }
+
+  /** 正前方（鼻子前面一点）有石头、树干挡着 */
+  private fun solidAhead(a: WildArea): Boolean {
+    val p = pos + forward() * (front * 0.9f + 0.4f)
+    return solid(a, p, halfWidth * 0.5f) && !solid(a, pos, halfWidth * 0.5f)
   }
 
   /** 前面不远处有别的恐龙挡着 */

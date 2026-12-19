@@ -963,7 +963,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   /** 远古世界里所有生物共用一个活动范围（"走一走"时一起平移） */
   private fun wildArea(): Dinosaur.WildArea =
       wildAreaCur
-          ?: Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R, water = { x, z -> world.waterDist(x, z) }, river = world.river).also {
+          ?: Dinosaur.WildArea(world.center, 5f, 30f, world.lake, DinoWorld.LAKE_R, water = { x, z -> world.waterDist(x, z) }, river = world.river, blocked = { x, z, r -> world.blocked(x, z, r) }).also {
             wildAreaCur = it
           }
 
@@ -1057,7 +1057,8 @@ class DinoMuseum(private val activity: AppSystemActivity) {
           val len = p.s.lengthM
           val clash =
               dinos.any { !it.species.airOrWater && Vector3(it.pos.x - spot.x, 0f, it.pos.z - spot.z).length() < (it.length + len) * 0.45f + 1f } ||
-                  world.waterDist(spot.x, spot.z) < len * 0.3f + 1.5f
+                  world.waterDist(spot.x, spot.z) < len * 0.3f + 1.5f ||
+                  world.blocked(spot.x, spot.z, len * 0.12f + 0.5f)
           if (!clash || p.s.airOrWater) break
         }
         addWild(p.s, spot, area)

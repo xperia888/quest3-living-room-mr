@@ -1045,7 +1045,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private var lastSafetyReason: String? = null
 
   private fun initWorldSafety(head: Pose) {
-    safetyIgnore = room.boxesContaining(head.t.x, head.t.z)
+    // 开场时离孩子 0.8 米以内的家具（坐在桌边、扫描框画大了）先不算，否则一进去就被藏起来；
+    // 孩子离开它 1.2 米以上之后再算（之后再走近才会提醒）
+    safetyIgnore = room.boxesContaining(head.t.x, head.t.z, 0.8f)
     safetyWalls = room.inRoom(head.t.x, head.t.z) && room.obstacleReason(head.t.x, head.t.z, 0.30f, safetyIgnore, true) == null
     Log.i(TAG, "world safety: ignore=${safetyIgnore.map { it.label }} walls=$safetyWalls")
   }
@@ -1053,6 +1055,13 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   /** 远古世界里看不到真实房间：孩子走到离墙或家具约 0.3 米以内，就切回透视并提醒 */
   private fun updateWorldSafety(head: Pose, dt: Float) {
     if (!world.on) return
+    if (safetyIgnore.isNotEmpty()) {
+      val still = safetyIgnore.filter { it.contains(head.t.x, head.t.z, 1.2f) }.toSet()
+      if (still.size != safetyIgnore.size) {
+        Log.i(TAG, "world safety: re-arm ${(safetyIgnore - still).map { it.label }}")
+        safetyIgnore = still
+      }
+    }
     val reason = room.obstacleReason(head.t.x, head.t.z, 0.30f, safetyIgnore, safetyWalls)
     val near = reason != null
     if (reason != lastSafetyReason) {

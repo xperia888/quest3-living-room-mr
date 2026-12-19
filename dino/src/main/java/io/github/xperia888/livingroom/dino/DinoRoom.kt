@@ -287,8 +287,8 @@ class DinoRoom(private val activity: AppSystemActivity) {
 
   fun nearObstacle(x: Float, z: Float, margin: Float): Boolean = obstacleReason(x, z, margin) != null
 
-  /** 进远古世界时用：孩子现在就站在里面的家具框（扫描框画大了，不算） */
-  fun boxesContaining(x: Float, z: Float): Set<FloorBox> = furniture.filter { it.contains(x, z, 0.05f) }.toSet()
+  /** 进远古世界时用：孩子身边 r 米以内的家具框（比如坐在桌边、或者扫描框画大了），开场时先不算 */
+  fun boxesContaining(x: Float, z: Float, r: Float = 0.05f): Set<FloorBox> = furniture.filter { it.contains(x, z, r) }.toSet()
 
   /** 孩子现在的位置在房间边界里吗（边界读不到时当作在里面） */
   fun inRoom(x: Float, z: Float): Boolean {

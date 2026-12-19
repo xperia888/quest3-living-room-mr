@@ -86,11 +86,30 @@ class Narrator(context: Context) {
 
   fun speak(zh: String, en: String) = say(listOf(zh to en))
 
+  /** 正在讲的这段属于谁（比如某颗星球）；同一个东西重复触发时不从头再讲 */
+  private var currentTag: String? = null
+
+  /**
+   * tag：这段讲解属于谁，正在讲同一个 tag 时忽略（抓取状态抖动、重复抓同一颗星球不会把讲解打断重来）；
+   * queue = true：正在讲别的就排在后面，不打断。
+   */
+  fun say(parts: List<Pair<String, String>>, tag: String? = null, queue: Boolean = false) {
+    if (tag != null && tag == currentTag && isBusy()) return
+    if (queue && isBusy()) {
+      val texts = parts.map { if (lang == Lang.ZH) it.first else it.second }.filter { it.isNotBlank() }
+      val have = clips[lang]?.keys ?: emptySet()
+      texts.map { key(lang.code, it) }.filter { it in have }.forEach { this.queue.addLast(it) }
+      return
+    }
+    currentTag = tag
+    sayNow(parts)
+  }
+
   /**
    * 连着读几段（每段是一对中英文）。某一种语言写空字符串就表示这种语言不读这一段，
    * 例如 ("你站在", "You're standing on"), ("火星", "Mars"), ("上！", "")。
    */
-  fun say(parts: List<Pair<String, String>>) {
+  private fun sayNow(parts: List<Pair<String, String>>) {
     val texts = parts.map { if (lang == Lang.ZH) it.first else it.second }.filter { it.isNotBlank() }
     if (texts.isEmpty()) return
     val have = clips[lang]?.keys ?: emptySet()

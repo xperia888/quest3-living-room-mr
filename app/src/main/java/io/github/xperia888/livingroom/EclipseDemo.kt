@@ -44,6 +44,7 @@ class EclipseDemo(
     /** 改场景灯光方向（光线前进的方向） */
     private val setLight: (Vector3) -> Unit,
     private val speak: (String, String) -> Unit,
+    private val busy: () -> Boolean,
 ) {
   companion object {
     private const val SUN_D = 0.20f
@@ -79,6 +80,7 @@ class EclipseDemo(
   private var open = 0f
   private var wasHeld = false
   private var grabOn = false
+  private var pending: Pair<String, String>? = null
 
   private fun create() {
     created = true
@@ -139,6 +141,7 @@ class EclipseDemo(
     open = 0f
     phase = Phase.NONE
     phaseTimer = 0f
+    pending = null
     showIntro()
   }
 
@@ -162,6 +165,8 @@ class EclipseDemo(
    */
   fun tick(dt: Float, center: Vector3, head: Pose, moonHeld: Boolean, speed: Float, visible: Boolean) {
     if (!active) return
+    // 讲解一句一句来：上一句讲完再讲新的（不打断），只留最新的一句
+    pending?.let { if (!busy()) { speak(it.first, it.second); pending = null } }
     open = (open + dt * 1.5f).coerceIn(0f, 1f)
     val ease = 1f - (1f - open).pow(3)
     // 从人的角度看：太阳在左，地球在右
@@ -244,19 +249,19 @@ class EclipseDemo(
             val zh = "日食！月球正好挡在太阳和地球中间，它的影子落在地球上，影子里的人白天突然变黑。看日食一定要戴专门的眼镜，千万不要直接看太阳！"
             val en = "Solar eclipse! The Moon blocks the Sun and its shadow falls on Earth. People in the shadow see day turn dark. Never look at the Sun without eclipse glasses!"
             board.message(zh, en)
-            speak(zh, en)
+            pending = zh to en
           }
           Phase.LUNAR -> {
             val zh = "月食！地球挡在太阳和月球中间，月球钻进地球的影子，变成红铜色——那是地球大气透过来的日落红光。"
             val en = "Lunar eclipse! Earth is between the Sun and the Moon. The Moon enters Earth's shadow and turns coppery red from sunset light bent by Earth's air."
             board.message(zh, en)
-            speak(zh, en)
+            pending = zh to en
           }
           Phase.NONE -> {
             val zh = "真实的月球轨道有大约 5° 的倾斜，所以不是每个月都有日食和月食。再抓住月球试试吧！"
             val en = "The real Moon's orbit is tilted about 5°, so eclipses don't happen every month. Grab the Moon and try again!"
             board.message(zh, en)
-            speak(zh, en)
+            pending = zh to en
           }
         }
       }

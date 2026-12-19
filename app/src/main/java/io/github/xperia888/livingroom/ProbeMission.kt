@@ -24,6 +24,9 @@ class ProbeMission(
     /** 天体当前位置和直径；"out" 表示飞出太阳系 */
     private val locate: (String) -> Pair<Vector3, Float>?,
     private val speak: (String, String) -> Unit,
+    /** 排在正在讲的话后面读（不打断） */
+    private val speakQueued: (Pair<String, String>) -> Unit,
+    private val busy: () -> Boolean,
 ) {
   private class Stop(val target: String, val zh: String, val en: String)
 
@@ -152,11 +155,13 @@ class ProbeMission(
           state = State.ARRIVED
           holdTimer = 7f
           board.message(stop.zh, stop.en)
-          speak(stop.zh, stop.en)
+          // 出发时的介绍可能还没讲完：排在后面，不打断
+          speakQueued(stop.zh to stop.en)
         }
       }
       State.ARRIVED -> {
-        holdTimer -= dt
+        // 故事讲完才飞下一站
+        if (holdTimer > 1.5f || !busy()) holdTimer -= dt
         // 在目标旁边绕圈（飞出太阳系的就继续往外飘）
         val ang = holdTimer * 1.4f
         probePos =

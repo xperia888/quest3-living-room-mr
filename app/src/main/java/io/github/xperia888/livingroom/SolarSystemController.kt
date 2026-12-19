@@ -344,9 +344,10 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             { solarBmp("moon") },
             { dir -> setLight(dir) },
             ::speak,
+            { narrator.isBusy() },
         )
     stand = StandOnPlanet(kit, ::speak) { narrator.say(it) }
-    probe = ProbeMission(kit, ::locate, ::speak)
+    probe = ProbeMission(kit, ::locate, ::speak, { narrator.say(listOf(it), queue = true) }, { narrator.isBusy() })
 
     // 工具按钮：排在把手两边。左边：问答、时间、对比、语言；右边（换星系之后）：日月食、探测器、站上去
     buttons +=
@@ -569,9 +570,27 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
   }
 
-  private fun updateButtons(head: Pose) {
+  /**
+   * 按钮一排的左右方向。以前每帧都按"人 → 太阳系"重新算，头一动按钮就左右滑，伸手去按时会"逃跑"。
+   * 现在固定住：只在太阳系跟着人移动、被拖动、或人绕到侧面很多（超过 40°）时才更新。
+   */
+  private var barRight: Vector3? = null
+
+  private fun toolbarRight(head: Pose): Vector3 {
     val view = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
-    val right = if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
+    val now = if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
+    val cur = barRight
+    val handNear = toolbarHovered()
+    if (cur == null || following || moverHeld || (!handNear && cur.dot(now) < 0.766f)) barRight = now
+    return barRight ?: now
+  }
+
+  /** 手正靠近把手、换星系球或任意一个工具按钮 */
+  private fun toolbarHovered(): Boolean =
+      hoverSince.containsKey(mover.id) || hoverSince.containsKey(switcher.id) || buttons.any { hoverSince.containsKey(it.entity.id) }
+
+  private fun updateButtons(head: Pose) {
+    val right = toolbarRight(head)
     for (b in buttons) {
       val show = !reminderHidden && b.usable() && !warp.active
       val canUse = show && activeBody == null && !moverHeld
@@ -760,7 +779,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val facts = b.body.facts
     if (facts.isNotEmpty()) {
       // 名字 + 卡片上的全部小知识（和卡片上的顺序一样）
-      narrator.say(listOf(b.body.nameZh to b.body.nameEn) + facts.map { it.zh to it.en })
+      narrator.say(listOf(b.body.nameZh to b.body.nameEn) + facts.map { it.zh to it.en }, tag = "body:${b.body.id}")
       if (!narrator.isReady() && !voiceWarned && elapsed > 5f) {
         voiceWarned = true
         Log.w(TAG, "No TTS voice for ${narrator.lang}")
@@ -1181,8 +1200,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
       warpSwitched = false
     }
     switcherHeld = held
-    val view = Vector3(center.x - head.t.x, 0f, center.z - head.t.z)
-    val right = if (view.length() < 1e-3f) Vector3(1f, 0f, 0f) else UP.cross(view.normalize()).normalize() * -1f
+    val right = toolbarRight(head)
     val pos = center + MOVER_OFFSET + right * 0.09f
     if (!held) switcher.setComponent(Transform(Pose(pos, Quaternion())))
     setVisible(switcher, !hidden)
@@ -1321,7 +1339,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val nowMs = System.currentTimeMillis()
     hoverSince.entries.removeAll { nowMs - it.value > 3000 }
     // 手靠近或抓着星球时：太阳系停止跟随、行星慢慢停下来，方便抓
-    val interacting = bodies.any { isHeld(it) || isHovered(it) }
+    // 手伸向按钮时太阳系也不要跟着跑
+    val interacting = bodies.any { isHeld(it) || isHovered(it) } || toolbarHovered()
     interactTimer = if (interacting) INTERACT_HOLD else max(0f, interactTimer - dt)
     timeScale = approach(timeScale, if (interactTimer > 0f) 0f else 1f, dt, 3f)
 

@@ -330,3 +330,5 @@ for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, m
 }
 await new NodeIO().write(OUT, doc); console.log(OUT, 'tris', tris, 'plant verts', plants.p.length / 3);
 // 生成后再跑一次：node faceup.mjs <OUT>（把湿泥岸朝下的三角形翻成朝上；Quest 不管 doubleSided）
+// 然后把水面拆成单独的 water.glb（材质只用颜色贴图、单面、粗糙；放在大地模型里时 Quest 上不显示），远山 hills 去掉，
+// 大地存成 prehistoric_v3.glb；再跑 node obstacles.mjs 生成障碍地图。

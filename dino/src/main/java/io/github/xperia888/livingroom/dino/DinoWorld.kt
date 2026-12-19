@@ -1,7 +1,7 @@
 // 文件位置：dino/src/main/java/io/github/xperia888/livingroom/dino/DinoWorld.kt
 // 作用："远古世界"：把透视关掉，换成一亿年前的虚拟场景——
 //   - 天空：assets/textures/sky_prehistoric.jpg（程序生成的天空、云、太阳光晕），贴在一个大球的内侧；
-//   - 大地：assets/models/world/prehistoric_v2.glb（程序生成：苔藓泥土地面、蕨类、苏铁、树蕨、南洋杉、木贼、
+//   - 大地：assets/models/world/prehistoric_v3.glb（程序生成：苔藓泥土地面、蕨类、苏铁、树蕨、南洋杉、木贼、
 //     岩石、一个湖、远处一圈山和一座冒烟的火山）。孩子站的地方周围 4 米是空地；
 //   - 安全：远古世界里看不到真实房间，孩子走到离墙或家具不到约 0.45 米时，自动切回透视（看得到真实房间），
 //     离开后再切回远古世界。
@@ -34,6 +34,12 @@ import kotlin.math.sqrt
 
 class DinoWorld(private val activity: AppSystemActivity) {
   companion object {
+    /** 把点 p 绕 pivot 水平转 ang 弧度（yaw 方向：0 = +Z） */
+    fun rotY(p: Vector3, pivot: Vector3, ang: Float): Vector3 {
+      val x = p.x - pivot.x
+      val z = p.z - pivot.z
+      return Vector3(pivot.x + x * cos(ang) + z * sin(ang), p.y, pivot.z - x * sin(ang) + z * cos(ang))
+    }
     private const val OB_N = 320
     private const val OB_CELL = 0.5f
     private const val OB_O = -80f
@@ -67,6 +73,8 @@ class DinoWorld(private val activity: AppSystemActivity) {
   private var rightW = Vector3(1f, 0f, 0f)
   private var sky: Entity? = null
   private var land: Entity? = null
+  /** 湖和河的水面：单独一个模型（放在大地模型里时 Quest 上显示不出来） */
+  private var water: Entity? = null
 
   private fun ensureCreated() {
     if (land != null) return
@@ -83,10 +91,19 @@ class DinoWorld(private val activity: AppSystemActivity) {
     } catch (t: Throwable) {
       Log.e(TAG, "sky failed", t)
     }
+    water =
+        Entity.create(
+            listOf(
+                Mesh(Uri.parse("apk:///models/world/water.glb"), MeshCollision.NoCollision),
+                Transform(Pose(Vector3(0f, -50f, 0f))),
+                Scale(Vector3(1f)),
+                Visible(false),
+            )
+        )
     land =
         Entity.create(
             listOf(
-                Mesh(Uri.parse("apk:///models/world/prehistoric_v2.glb"), MeshCollision.NoCollision),
+                Mesh(Uri.parse("apk:///models/world/prehistoric_v3.glb"), MeshCollision.NoCollision),
                 Transform(Pose(Vector3(0f, -50f, 0f))),
                 Scale(Vector3(1f)),
                 Visible(false),
@@ -102,6 +119,7 @@ class DinoWorld(private val activity: AppSystemActivity) {
     fwdW = rot.times(Vector3(0f, 0f, 1f))
     rightW = rot.times(Vector3(1f, 0f, 0f))
     land?.setComponent(Transform(Pose(center, rot)))
+    water?.setComponent(Transform(Pose(center, rot)))
     sky?.setComponent(Transform(Pose(center)))
     on = true
     peeking = false
@@ -120,7 +138,42 @@ class DinoWorld(private val activity: AppSystemActivity) {
     if (!on) return
     center = center + d
     land?.setComponent(Transform(Pose(center, rot)))
+    water?.setComponent(Transform(Pose(center, rot)))
     sky?.setComponent(Transform(Pose(center)))
+  }
+
+  /** 整个远古世界绕 pivot 水平转 ang 弧度（"走一走"后让湖/河转到孩子面前） */
+  fun rotateAbout(pivot: Vector3, ang: Float) {
+    if (!on) return
+    center = rotY(center, pivot, ang)
+    val f = Vector3(fwdW.x * cos(ang) + fwdW.z * sin(ang), 0f, -fwdW.x * sin(ang) + fwdW.z * cos(ang))
+    rot = Quaternion.lookRotationAroundY(f.normalize())
+    fwdW = rot.times(Vector3(0f, 0f, 1f))
+    rightW = rot.times(Vector3(1f, 0f, 0f))
+    land?.setComponent(Transform(Pose(center, rot)))
+    water?.setComponent(Transform(Pose(center, rot)))
+    sky?.setComponent(Transform(Pose(center)))
+  }
+
+  /** 河道上离 p 最近的点（世界坐标） */
+  fun nearestRiver(p: Vector3): Vector3 {
+    var best = Float.MAX_VALUE
+    var bp = toWorld(RIVER_LOCAL[0])
+    val r = river
+    for (i in 0 until r.size - 1) {
+      val a = r[i]
+      val b = r[i + 1]
+      val ex = b.x - a.x
+      val ez = b.z - a.z
+      val t = (((p.x - a.x) * ex + (p.z - a.z) * ez) / (ex * ex + ez * ez)).coerceIn(0f, 1f)
+      val q = Vector3(a.x + ex * t, a.y, a.z + ez * t)
+      val d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z)
+      if (d < best) {
+        best = d
+        bp = q
+      }
+    }
+    return bp
   }
 
   /** 孩子离墙/家具太近时暂时切回透视 */
@@ -133,6 +186,7 @@ class DinoWorld(private val activity: AppSystemActivity) {
   private fun applyVisible() {
     val show = on && !peeking
     land?.setComponent(Visible(show))
+    water?.setComponent(Visible(show))
     sky?.setComponent(Visible(show))
     activity.scene.enablePassthrough(!show)
   }
@@ -169,6 +223,7 @@ class DinoWorld(private val activity: AppSystemActivity) {
   }
 
   /** 场景里的坐标 → 世界坐标 */
+  
   fun toWorld(local: Vector3): Vector3 = center + rot.times(local)
 
   /** 世界坐标 → 场景坐标（只算水平方向） */

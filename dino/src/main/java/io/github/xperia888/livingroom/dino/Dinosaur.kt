@@ -67,6 +67,12 @@ class Dinosaur(
       lake = lake?.let { it + d }
       river = river.map { it + d }
     }
+
+    fun rotateAbout(pivot: Vector3, ang: Float) {
+      center = DinoWorld.rotY(center, pivot, ang)
+      lake = lake?.let { DinoWorld.rotY(it, pivot, ang) }
+      river = river.map { DinoWorld.rotY(it, pivot, ang) }
+    }
   }
 
   enum class State {
@@ -388,6 +394,24 @@ class Dinosaur(
     riverPts = null
     userAnchor = null
     if (state != State.GONE) entity.setComponent(Transform(Pose(pos, entity.getComponent<Transform>().transform.q)))
+  }
+
+  /** 整个世界绕 pivot 转 ang 弧度（"走一走"让湖转到孩子面前时） */
+  fun rotateAbout(pivot: Vector3, ang: Float) {
+    val r = { p: Vector3 -> DinoWorld.rotY(p, pivot, ang) }
+    pos = r(pos)
+    exitPoint = r(exitPoint)
+    homeSpot = r(homeSpot)
+    faceTarget = faceTarget?.let(r)
+    chargeSpot = chargeSpot?.let(r)
+    val ps = path.map(r)
+    path.clear()
+    path.addAll(ps)
+    yaw += ang
+    flyAngle += ang
+    riverPts = null
+    userAnchor = null
+    if (state != State.GONE) entity.setComponent(Transform(Pose(pos, rotation())))
   }
 
   /** 让它离开（换恐龙或关闭时） */

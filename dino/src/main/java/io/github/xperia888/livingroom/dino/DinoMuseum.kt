@@ -980,6 +980,22 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     wildAreaCur?.shift(d)
     for (x in dinos) x.shift(d)
     for (x in leaving) x.shift(d)
+    // 把湖/河转到孩子正看着的方向（不然可能正背对着水）
+    if (spotIdx != 0) {
+      val pivot = Vector3(head.t.x, room.floorY, head.t.z)
+      val tgt = if (spotIdx == 1) world.lake else world.nearestRiver(pivot)
+      val fwd = room.flat(head.forward())
+      val want = atan2(fwd.x, fwd.z)
+      val have = atan2(tgt.x - pivot.x, tgt.z - pivot.z)
+      var ang = want - have
+      while (ang > Math.PI) ang -= (2 * Math.PI).toFloat()
+      while (ang < -Math.PI) ang += (2 * Math.PI).toFloat()
+      world.rotateAbout(pivot, ang)
+      wildAreaCur?.rotateAbout(pivot, ang)
+      for (x in dinos) x.rotateAbout(pivot, ang)
+      for (x in leaving) x.rotateAbout(pivot, ang)
+      Log.i(TAG, "explore: turned world ${Math.toDegrees(ang.toDouble()).toInt()} deg so the water is in front")
+    }
     exploreBtn.set(exploreButtonBitmap())
     showMessage(
         when (spotIdx) {

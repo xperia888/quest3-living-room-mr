@@ -167,8 +167,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
         "Back to the overview: sizes and distances are squeezed so everything fits.",
     ),
     NO_VOICE(
-        "这台头显上没有找到这种语言的朗读语音，先看文字吧。可以在头显的设置里安装文字转语音。",
-        "No voice for this language was found on this headset, so please read the text. You can add text-to-speech in the headset settings.",
+        "这种语言的讲解录音还没有装进来，先看文字吧。",
+        "Voice recordings for this language are not installed yet, so please read the text.",
     ),
     SESSION_OVER(
         "今天的太空旅行结束啦！摘下头显，让眼睛休息一下吧。",
@@ -337,7 +337,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     belt = AsteroidBelt(kit)
     cometTail = CometTail(kit)
     narrator = Narrator(activity)
-    quiz = QuizGame(activity, kit, ::speak)
+    quiz = QuizGame(activity, kit, ::speak) { narrator.say(it) }
     eclipse =
         EclipseDemo(
             kit,
@@ -347,7 +347,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
             { dir -> setLight(dir) },
             ::speak,
         )
-    stand = StandOnPlanet(kit, ::speak)
+    stand = StandOnPlanet(kit, ::speak) { narrator.say(it) }
     probe = ProbeMission(kit, ::locate, ::speak)
 
     // 工具按钮：排在把手两边。左边：问答、时间、对比、语言；右边（换星系之后）：日月食、探测器、站上去
@@ -414,7 +414,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
           0f -> "时间暂停了。" to "Time is paused."
           0.25f -> "慢放：时间变慢 4 倍。" to "Slow motion: time runs 4 times slower."
           1f -> "时间恢复正常。地球绕太阳一圈 = 一年。" to "Normal time. One trip of Earth around the Sun is one year."
-          else -> "快进 ${userSpeed.toInt()} 倍！看，水星转得最快，海王星最慢。" to "Fast forward ${userSpeed.toInt()}×! Look, Mercury is fastest and Neptune is slowest."
+          4f -> "快进 4 倍！看，水星转得最快，海王星最慢。" to "Fast forward 4 times! Look, Mercury is fastest and Neptune is slowest."
+          else -> "快进 16 倍！一眨眼，地球就绕太阳转了一圈。" to "Fast forward 16 times! Earth goes around the Sun in a blink."
         }
     speak(zh, en)
     refreshButtonLabels()
@@ -462,7 +463,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     val l = narrator.toggle()
     refreshButtonLabels()
     if (narrator.isReady()) {
-      if (l == Narrator.Lang.ZH) speak("现在用中文讲解。", "") else speak("", "Now speaking English.")
+      speak("现在用中文讲解。", "Now speaking English.")
     } else {
       showMessage(Msg.NO_VOICE, 8f)
     }
@@ -762,7 +763,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     if (facts.isNotEmpty()) {
       val f = facts[b.factIndex % facts.size]
       b.factIndex++
-      speak("${b.body.nameZh}。${f.zh}", "${b.body.nameEn}. ${f.en}")
+      narrator.say(listOf(b.body.nameZh to b.body.nameEn, f.zh to f.en))
       if (!narrator.isReady() && !voiceWarned && elapsed > 5f) {
         voiceWarned = true
         Log.w(TAG, "No TTS voice for ${narrator.lang}")

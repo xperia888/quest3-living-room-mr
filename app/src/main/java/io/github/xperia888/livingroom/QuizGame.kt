@@ -26,7 +26,12 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-class QuizGame(private val activity: AppSystemActivity, private val kit: SceneKit, private val speak: (String, String) -> Unit) {
+class QuizGame(
+    private val activity: AppSystemActivity,
+    private val kit: SceneKit,
+    private val speak: (String, String) -> Unit,
+    private val say: (List<Pair<String, String>>) -> Unit,
+) {
 
   private class Question(
       val zh: String,
@@ -194,7 +199,8 @@ class QuizGame(private val activity: AppSystemActivity, private val kit: SceneKi
       val zh = "这是$nameZh。再找找看！提示：${q.hintZh}"
       val en = "That's $nameEn. Try again! Hint: ${q.hintEn}"
       board.message(zh, en)
-      speak(zh, en)
+      // 分段朗读（每段都有提前录好的语音）
+      say(listOf("这是" to "That's", nameZh to nameEn, "再找找看！提示：" to "Try again! Hint:", q.hintZh to q.hintEn))
     }
     updateProgress()
     return true
@@ -250,7 +256,7 @@ class QuizGame(private val activity: AppSystemActivity, private val kit: SceneKi
     val msgZh = "闯关成功！答对 $correct/${round.size} 题，得到徽章「$zh」！你一共有 $total 枚徽章。"
     val msgEn = "Quiz complete! $correct/${round.size} correct. You earned the \"$en\" badge! You have $total badges."
     board.message(msgZh, msgEn)
-    speak(msgZh, msgEn)
+    say(listOf("闯关成功！你得到了一枚新徽章：" to "Quiz complete! You earned a new badge:", zh to en))
     hideMedals()
     if (medalIndex != bi) {
       medal = kit.quad("quiz/medal$bi", 0.16f, 0.16f) { medalBitmap(bi, 256) }

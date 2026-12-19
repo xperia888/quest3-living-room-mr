@@ -22,7 +22,11 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-class StandOnPlanet(private val kit: SceneKit, private val speak: (String, String) -> Unit) {
+class StandOnPlanet(
+    private val kit: SceneKit,
+    private val speak: (String, String) -> Unit,
+    private val say: (List<Pair<String, String>>) -> Unit,
+) {
 
   private class World(
       val gravity: Float,
@@ -104,8 +108,9 @@ class StandOnPlanet(private val kit: SceneKit, private val speak: (String, Strin
     selecting = false
     val w = worlds[id]
     if (w == null) {
-      val zh = if (id == "sun") "太阳表面有 5,500°C，没有人能站上去！换一颗星球试试。" else "这颗星球太远了，我们还不知道它的地面是什么样。换一颗太阳系的星球试试！"
-      val en = if (id == "sun") "The Sun's surface is 5,500°C. Nobody can stand there! Try another planet." else "This world is too far away to know its ground. Try a planet in our Solar System!"
+      val (zh, en) =
+          if (id == "sun") "太阳表面有 5,500°C，没有人能站上去！换一颗星球试试。" to "The Sun's surface is 5,500°C. Nobody can stand there! Try another planet."
+          else "这颗星球太远了，我们还不知道它的地面是什么样。换一颗太阳系的星球试试！" to "This world is too far away to know its ground. Try a planet in our Solar System!"
       ensureBoard().message(zh, en)
       speak(zh, en)
       selecting = true
@@ -119,7 +124,7 @@ class StandOnPlanet(private val kit: SceneKit, private val speak: (String, Strin
     val zh = "你站在${nameZh}上！${w.zh}"
     val en = "You're standing on $nameEn! ${w.en}"
     ensureBoard().message(zh, en)
-    speak(zh, en)
+    say(listOf("你站在" to "You're standing on", nameZh to nameEn, "上！" to "", w.zh to w.en))
     val pct = (w.gravity * 100f + 0.5f).toInt()
     val kg = 30f * w.gravity
     val jump = 1f / w.gravity

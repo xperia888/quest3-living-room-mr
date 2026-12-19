@@ -1,49 +1,71 @@
 // 文件位置：app/src/main/java/io/github/xperia888/livingroom/Narrator.kt
-// 作用：中英双语语音讲解。用 Android 自带的文字转语音（TextToSpeech），不需要下载音频文件。
-//      捏一下"中/EN"按钮切换语言；拿起星球时朗读名字和一条小知识，问答时朗读题目。
-//      如果头显上没有对应语言的语音引擎，isReady() 返回 false，界面上只显示文字。
+// 作用：中英双语语音讲解。
+//   Quest 头显的系统朗读引擎被 Meta 关掉了（日志：TTS disabled by MobileConfig），所以讲解改成
+//   播放提前录好的语音文件：app/src/main/assets/voice/zh/<编号>.m4a 和 voice/en/<编号>.m4a（也认 .wav）。
+//   编号 = 这句话文字的 SHA-1 前 12 位，录音清单在 assets/voice/lines.tsv（用 scripts/extract_voice_lines.py 生成），
+//   录音用 scripts/gen-voice.ps1 在 Windows 电脑上生成。
+//   找不到录音时，如果系统朗读引擎能用，就用系统朗读；都不行就只显示文字。
 
 package io.github.xperia888.livingroom
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import java.security.MessageDigest
 import java.util.Locale
 
 class Narrator(context: Context) {
   companion object {
     private const val TAG = "LivingRoomVoice"
+
+    /** 一句话的录音编号（Python 生成清单时用同样的算法） */
+    fun key(lang: String, text: String): String {
+      val d = MessageDigest.getInstance("SHA-1").digest("$lang|$text".toByteArray(Charsets.UTF_8))
+      return d.joinToString("") { "%02x".format(it) }.substring(0, 12)
+    }
   }
 
-  enum class Lang { ZH, EN }
+  enum class Lang(val code: String) { ZH("zh"), EN("en") }
 
+  private val app = context.applicationContext
   var lang = Lang.ZH
     private set
+
+  /** assets/voice/zh、voice/en 里有哪些录音：编号 → 文件名（.m4a 或 .wav） */
+  private val clips = HashMap<Lang, Map<String, String>>()
+  private var player: MediaPlayer? = null
+  private val queue = ArrayDeque<String>()
+
   private var tts: TextToSpeech? = null
-  @Volatile private var engineReady = false
-  private val supported = HashMap<Lang, Boolean>()
-  private var pending: Pair<String, String>? = null
+  @Volatile private var ttsReady = false
+  private val ttsLang = HashMap<Lang, Boolean>()
 
   init {
+    for (l in Lang.values()) {
+      clips[l] =
+          try {
+            (app.assets.list("voice/${l.code}") ?: emptyArray()).associateBy { it.substringBefore('.') }
+          } catch (t: Throwable) {
+            emptyMap()
+          }
+    }
+    Log.i(TAG, "voice clips zh=${clips[Lang.ZH]?.size} en=${clips[Lang.EN]?.size}")
+    // 系统朗读只是备用（Quest 上目前被关掉了）
     try {
       tts =
-          TextToSpeech(context.applicationContext) { status ->
-            engineReady = status == TextToSpeech.SUCCESS
+          TextToSpeech(app) { status ->
             val t = tts
-            if (engineReady && t != null) {
+            if (status == TextToSpeech.SUCCESS && t != null) {
               try {
-                Log.i(TAG, "TTS engine=${t.defaultEngine} engines=${t.engines.map { it.name }}")
-                supported[Lang.ZH] = t.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE
-                supported[Lang.EN] = t.isLanguageAvailable(Locale.US) >= TextToSpeech.LANG_AVAILABLE
-                Log.i(TAG, "TTS zh=${supported[Lang.ZH]} en=${supported[Lang.EN]}")
-                applyLanguage()
-                pending?.let { speak(it.first, it.second) }
-                pending = null
+                ttsLang[Lang.ZH] = t.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE
+                ttsLang[Lang.EN] = t.isLanguageAvailable(Locale.US) >= TextToSpeech.LANG_AVAILABLE
+                ttsReady = true
+                Log.i(TAG, "TTS engine=${t.defaultEngine} zh=${ttsLang[Lang.ZH]} en=${ttsLang[Lang.EN]}")
               } catch (e: Throwable) {
                 Log.w(TAG, "TTS setup failed", e)
               }
-            } else {
-              Log.w(TAG, "TTS not available on this device (status=$status)")
             }
           }
     } catch (t: Throwable) {
@@ -51,46 +73,95 @@ class Narrator(context: Context) {
     }
   }
 
-  /** 当前语言能不能朗读 */
-  fun isReady(): Boolean = engineReady && supported[lang] == true
+  /** 当前语言能不能出声（有录音或系统朗读可用） */
+  fun isReady(): Boolean = clips[lang]?.isNotEmpty() == true || (ttsReady && ttsLang[lang] == true)
 
   fun toggle(): Lang {
     lang = if (lang == Lang.ZH) Lang.EN else Lang.ZH
-    applyLanguage()
     return lang
   }
 
-  private fun applyLanguage() {
-    try {
-      tts?.language = if (lang == Lang.ZH) Locale.SIMPLIFIED_CHINESE else Locale.US
-      // 给孩子听：稍慢一点
-      tts?.setSpeechRate(if (lang == Lang.ZH) 0.95f else 0.9f)
-    } catch (t: Throwable) {
-      Log.w(TAG, "setLanguage failed", t)
+  fun speak(zh: String, en: String) = say(listOf(zh to en))
+
+  /**
+   * 连着读几段（每段是一对中英文）。某一种语言写空字符串就表示这种语言不读这一段，
+   * 例如 ("你站在", "You're standing on"), ("火星", "Mars"), ("上！", "")。
+   */
+  fun say(parts: List<Pair<String, String>>) {
+    val texts = parts.map { if (lang == Lang.ZH) it.first else it.second }.filter { it.isNotBlank() }
+    if (texts.isEmpty()) return
+    val have = clips[lang]?.keys ?: emptySet()
+    val keys = texts.map { key(lang.code, it) }
+    stop()
+    if (keys.all { it in have }) {
+      queue.addAll(keys)
+      playNext()
+      return
+    }
+    val missing = texts.filterIndexed { i, _ -> keys[i] !in have }
+    Log.w(TAG, "missing voice clips (${lang.code}): $missing")
+    if (ttsReady && ttsLang[lang] == true) {
+      try {
+        tts?.language = if (lang == Lang.ZH) Locale.SIMPLIFIED_CHINESE else Locale.US
+        tts?.speak(texts.joinToString(" "), TextToSpeech.QUEUE_FLUSH, null, "n${System.nanoTime()}")
+      } catch (t: Throwable) {
+        Log.w(TAG, "speak failed", t)
+      }
+    } else {
+      // 有录音的部分照样读
+      queue.addAll(keys.filter { it in have })
+      playNext()
     }
   }
 
-  /** 按当前语言朗读（打断上一句） */
-  fun speak(zh: String, en: String) {
-    if (!engineReady) {
-      pending = zh to en
-      return
-    }
-    if (supported[lang] != true) return
+  private fun playNext() {
+    val k = queue.removeFirstOrNull() ?: return
     try {
-      tts?.speak(if (lang == Lang.ZH) zh else en, TextToSpeech.QUEUE_FLUSH, null, "n${System.nanoTime()}")
+      val file = clips[lang]?.get(k) ?: return playNext()
+      val afd = app.assets.openFd("voice/${lang.code}/$file")
+      val mp = MediaPlayer()
+      mp.setAudioAttributes(
+          AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+      )
+      mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+      afd.close()
+      mp.setOnCompletionListener {
+        it.release()
+        if (player === it) player = null
+        playNext()
+      }
+      mp.setOnErrorListener { p, what, extra ->
+        Log.w(TAG, "clip $k error $what/$extra")
+        p.release()
+        if (player === p) player = null
+        playNext()
+        true
+      }
+      mp.prepare()
+      mp.start()
+      player = mp
     } catch (t: Throwable) {
-      Log.w(TAG, "speak failed", t)
+      Log.w(TAG, "play $k failed", t)
+      playNext()
     }
   }
 
   fun stop() {
+    queue.clear()
+    try {
+      player?.let {
+        it.stop()
+        it.release()
+      }
+    } catch (_: Throwable) {}
+    player = null
     try {
       tts?.stop()
     } catch (_: Throwable) {}
   }
 
   fun shutdown() {
+    stop()
     try {
       tts?.shutdown()
     } catch (_: Throwable) {}

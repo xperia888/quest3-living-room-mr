@@ -82,3 +82,12 @@ quest3-living-room-mr/
 - **站上星球**：捏一下再抓起一颗星球，脚下就变成那颗星球的地面，房间罩上那里的天空颜色，牌子显示你在那里的体重和能跳多高。再捏一下回到太空。
 
 另外：拿起木星会展开四颗伽利略卫星，拿起土星会展开土卫六；火星和木星之间有小行星带；哈雷彗星沿着扁扁的椭圆轨道飞过，靠近太阳时尾巴变长，也可以抓住看看。
+
+## 语音讲解（提前录好的音频）
+
+Quest 头显的系统朗读引擎被 Meta 关掉了，所以讲解是提前在 Windows 电脑上录好、打包进应用的：
+
+1. 改了讲解文字后，先更新录音清单：`python scripts/extract_voice_lines.py`（生成 `app/src/main/assets/voice/lines.tsv`）。
+2. 在 Windows 上录音：`powershell -ExecutionPolicy Bypass -File scripts\gen-voice.ps1`（已录好的会跳过；`-List` 列出电脑上的声音）。
+   中文声音要先装：设置 → 时间和语言 → 语言和区域 → 中文（简体）→ 语言选项 → 语音 → 下载。
+3. 重新打包安装。录音在 `app/src/main/assets/voice/zh/` 和 `voice/en/`。

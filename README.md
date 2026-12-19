@@ -88,6 +88,7 @@ quest3-living-room-mr/
 Quest 头显的系统朗读引擎被 Meta 关掉了，所以讲解是提前在 Windows 电脑上录好、打包进应用的：
 
 1. 改了讲解文字后，先更新录音清单：`python scripts/extract_voice_lines.py`（生成 `app/src/main/assets/voice/lines.tsv`）。
-2. 在 Windows 上录音：`powershell -ExecutionPolicy Bypass -File scripts\gen-voice.ps1`（已录好的会跳过；`-List` 列出电脑上的声音）。
+2. 推荐用自然的神经网络语音 Kokoro（Apache-2.0，离线）：`pip install sherpa-onnx soundfile numpy`，把 [kokoro-multi-lang-v1_0](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2) 解压到 `tools/`，然后 `python scripts/gen_voice_kokoro.py`。
+   备用：Windows 自带声音（比较机械）`powershell -ExecutionPolicy Bypass -File scripts\gen-voice.ps1`（已录好的会跳过；`-List` 列出电脑上的声音）。
    中文声音要先装：设置 → 时间和语言 → 语言和区域 → 中文（简体）→ 语言选项 → 语音 → 下载。
 3. 重新打包安装。录音在 `app/src/main/assets/voice/zh/` 和 `voice/en/`。

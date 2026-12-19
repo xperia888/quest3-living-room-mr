@@ -31,6 +31,8 @@ class QuizGame(
     private val kit: SceneKit,
     private val speak: (String, String) -> Unit,
     private val say: (List<Pair<String, String>>) -> Unit,
+    /** 讲解还没读完时不翻到下一题（以前下一题会把讲解打断） */
+    private val busy: () -> Boolean,
 ) {
 
   private class Question(
@@ -188,7 +190,8 @@ class QuizGame(
     if (id == q.answer) {
       if (tries == 0) correct++
       state = State.FEEDBACK
-      timer = 4.5f
+      // 至少停 3 秒；讲解读完后再多停一会儿
+      timer = 3f
       board.message(q.explainZh, q.explainEn)
       speak(q.explainZh, q.explainEn)
       val fx = fireworks ?: Explosion(activity, "quiz", Color.rgb(255, 210, 80)).also { fireworks = it }
@@ -212,14 +215,14 @@ class QuizGame(
     when (state) {
       State.FEEDBACK -> {
         timer -= dt
-        if (timer <= 0f) {
+        if (timer <= 0f && !busy()) {
           index++
           if (index >= round.size) finish() else ask()
         }
       }
       State.DONE -> {
         timer -= dt
-        if (timer <= 0f) stop()
+        if (timer <= 0f && !busy()) stop()
       }
       else -> {}
     }

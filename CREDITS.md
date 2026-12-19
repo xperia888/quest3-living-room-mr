@@ -38,3 +38,10 @@
 | Meta Spatial SDK 0.15.0（Maven Central：com.meta.spatial） | Meta Platforms Technologies SDK License Agreement |
 | Kotlin、kotlinx.coroutines | Apache License 2.0 |
 | Android Gradle Plugin / Android SDK | Android Software Development Kit License |
+
+## 语音
+
+| 名称 | 授权 |
+|---|---|
+| Kokoro-82M 语音模型（hexgrad，经 sherpa-onnx 运行），用于生成 assets/voice 里的讲解录音 | Apache License 2.0 |
+| sherpa-onnx（k2-fsa） | Apache License 2.0 |

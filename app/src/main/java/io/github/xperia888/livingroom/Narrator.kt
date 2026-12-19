@@ -76,6 +76,9 @@ class Narrator(context: Context) {
   /** 当前语言能不能出声（有录音或系统朗读可用） */
   fun isReady(): Boolean = clips[lang]?.isNotEmpty() == true || (ttsReady && ttsLang[lang] == true)
 
+  /** 还在说话吗（录音还没放完） */
+  fun isBusy(): Boolean = player != null || queue.isNotEmpty() || (try { tts?.isSpeaking == true } catch (t: Throwable) { false })
+
   fun toggle(): Lang {
     lang = if (lang == Lang.ZH) Lang.EN else Lang.ZH
     return lang

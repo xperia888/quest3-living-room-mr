@@ -256,6 +256,7 @@ class EclipseDemo(
             val zh = "真实的月球轨道有大约 5° 的倾斜，所以不是每个月都有日食和月食。再抓住月球试试吧！"
             val en = "The real Moon's orbit is tilted about 5°, so eclipses don't happen every month. Grab the Moon and try again!"
             board.message(zh, en)
+            speak(zh, en)
           }
         }
       }

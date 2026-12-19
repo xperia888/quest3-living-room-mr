@@ -224,8 +224,6 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     var zoom = 1f
     /** 表面贴图（站上星球、日月食演示要用） */
     var bmp: Bitmap? = null
-    /** 拿起时朗读第几条小知识 */
-    var factIndex = 0
 
     val tilt = Quaternion(0f, 0f, layout.body.axialTiltDeg)
   }
@@ -337,7 +335,7 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     belt = AsteroidBelt(kit)
     cometTail = CometTail(kit)
     narrator = Narrator(activity)
-    quiz = QuizGame(activity, kit, ::speak) { narrator.say(it) }
+    quiz = QuizGame(activity, kit, ::speak, { narrator.say(it) }, { narrator.isBusy() })
     eclipse =
         EclipseDemo(
             kit,
@@ -761,9 +759,8 @@ class SolarSystemController(private val activity: AppSystemActivity) {
     if (quiz.onPick(b.body.id, b.body.nameZh, b.body.nameEn, b.pos)) return true
     val facts = b.body.facts
     if (facts.isNotEmpty()) {
-      val f = facts[b.factIndex % facts.size]
-      b.factIndex++
-      narrator.say(listOf(b.body.nameZh to b.body.nameEn, f.zh to f.en))
+      // 名字 + 卡片上的全部小知识（和卡片上的顺序一样）
+      narrator.say(listOf(b.body.nameZh to b.body.nameEn) + facts.map { it.zh to it.en })
       if (!narrator.isReady() && !voiceWarned && elapsed > 5f) {
         voiceWarned = true
         Log.w(TAG, "No TTS voice for ${narrator.lang}")

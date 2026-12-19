@@ -166,6 +166,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private val room = DinoRoom(activity)
   private val sounds = DinoSounds(activity.scene)
+  private val voice = DinoVoice(activity)
   private val reminder = BreakReminder()
   private val world = DinoWorld(activity)
   /** 现在场景里所有的史前生物（不含正在离开的） */
@@ -190,6 +191,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   private lateinit var worldBtn: TextQuad
   /** 远古世界里的"走一走"按钮：一下子走到湖边、河边，再回到起点 */
   private lateinit var exploreBtn: TextQuad
+  private lateinit var voiceBtn: TextQuad
   private var spotIdx = 0
   private var wildAreaCur: Dinosaur.WildArea? = null
   /** 恐龙宝宝被摸头时头上冒出的"开心"牌子 */
@@ -276,6 +278,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     rulerBtn = TextQuad(uri("btn-ruler"), BTN_W, BTN_H, rulerButtonBitmap())
     worldBtn = TextQuad(uri("btn-world"), BTN_W, BTN_H, worldButtonBitmap())
     exploreBtn = TextQuad(uri("btn-explore"), BTN_W, BTN_H, exploreButtonBitmap())
+    voiceBtn = TextQuad(uri("btn-voice"), BTN_W, BTN_H, voiceButtonBitmap())
     heart = TextQuad(uri("heart"), MARK_W, MARK_H, DinoVisuals.marker("♥ 好开心！ Happy!", Color.argb(235, 220, 70, 120)))
     youMark = TextQuad(uri("mark-you"), MARK_W, MARK_H, DinoVisuals.marker("你", Color.argb(230, 40, 110, 200)))
     handMark = TextQuad(uri("mark-hand"), MARK_W, MARK_H, DinoVisuals.marker("你的手", Color.argb(230, 40, 150, 90)))
@@ -304,6 +307,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   fun onPause() {
     reminder.onPause()
     sounds.stopAll()
+    voice.stop()
   }
 
   fun onResume() {
@@ -553,6 +557,16 @@ class DinoMuseum(private val activity: AppSystemActivity) {
   /** "去湖边/去河边/回起点"在"回到客厅"下面（只在远古世界里出现） */
   private fun exploreBtnPos(): Vector3 = btnPos(1, 1)
 
+  /** "讲解：中文 / 英文 / 关"在右边第三个 */
+  private fun voiceBtnPos(): Vector3 = btnPos(1, 2)
+
+  private fun voiceButtonBitmap(): Bitmap =
+      when (voice.mode) {
+        DinoVoice.Mode.ZH -> DinoVisuals.button("讲解：中文", "Voice: Chinese", true)
+        DinoVoice.Mode.EN -> DinoVisuals.button("讲解：英文", "Voice: English", true)
+        DinoVoice.Mode.OFF -> DinoVisuals.button("讲解：关", "Voice: off", false)
+      }
+
   private fun exploreButtonBitmap(): Bitmap {
     val next = (spotIdx + 1) % DinoWorld.SPOTS.size
     return when (next) {
@@ -595,8 +609,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       rulerBtn.show(false)
       worldBtn.show(false)
       exploreBtn.show(false)
+      voiceBtn.show(false)
       return
     }
+    voiceBtn.show(true)
+    voiceBtn.place(voiceBtnPos(), textFacing(voiceBtnPos(), head))
     exploreBtn.show(world.on)
     if (world.on) exploreBtn.place(exploreBtnPos(), textFacing(exploreBtnPos(), head))
     worldBtn.show(true)
@@ -698,6 +715,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
         add("bye" to byeBtnPos())
       }
       if (world.on) add("explore" to exploreBtnPos())
+      add("voice" to voiceBtnPos())
     }
     val nearest = btns.minByOrNull { (_, c) -> hands.minOf { (it - c).length() } }
     var pressed: String? = null
@@ -726,6 +744,13 @@ class DinoMuseum(private val activity: AppSystemActivity) {
       "explore" -> {
         touchCooldown = 1.5f
         explore(head)
+        return
+      }
+      "voice" -> {
+        touchCooldown = 1.0f
+        voice.cycle()
+        voiceBtn.set(voiceButtonBitmap())
+        current?.let { voice.say(DinoNarration.parts(it.species), it.species.id) }
         return
       }
       "world" -> {
@@ -853,8 +878,9 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   private fun summon(s: DinoSpecies, head: Pose, force: Boolean = false) {
     if (!force && current?.species == s && current?.state != Dinosaur.State.LEAVE) {
-      // 已经是这只了：再显示一次资料卡
+      // 已经是这只了：再显示一次资料卡（正在讲就接着讲，不从头来）
       showCard(s)
+      voice.say(DinoNarration.parts(s), s.id)
       return
     }
     if (force) {
@@ -911,9 +937,11 @@ class DinoMuseum(private val activity: AppSystemActivity) {
     everSummoned = true
     if (currentMsg == Msg.HINT) hideMessage()
     showCard(s)
+    voice.say(DinoNarration.parts(s), s.id)
   }
 
   private fun dismiss() {
+    voice.stop()
     current?.let {
       it.leave()
       dinos.remove(it)
@@ -966,6 +994,7 @@ class DinoMuseum(private val activity: AppSystemActivity) {
 
   /** 打开/关闭远古世界。打开时在周围放一群史前生物，关闭时它们都消失、回到客厅 */
   private fun setWorld(on: Boolean, head: Pose) {
+    voice.stop()
     for (d in dinos) d.destroy()
     dinos.clear()
     summoned.clear()

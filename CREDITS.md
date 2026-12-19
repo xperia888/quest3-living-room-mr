@@ -74,3 +74,8 @@
 | Meta Spatial SDK 0.15.0（Maven Central：com.meta.spatial） | Meta Platforms Technologies SDK License Agreement |
 | Kotlin、kotlinx.coroutines | Apache License 2.0 |
 | Android Gradle Plugin / Android SDK | Android Software Development Kit License |
+
+## 恐龙博物馆语音讲解
+
+- dino/src/main/assets/voice/：用 Kokoro-82M（hexgrad，Apache-2.0）经 sherpa-onnx（k2-fsa，Apache-2.0）离线合成，
+  中文声音 zf_xiaoxiao、英文声音 af_heart；讲解词见 DinoNarration.kt，生成脚本 tools/voice/gen_voice_dino.py。

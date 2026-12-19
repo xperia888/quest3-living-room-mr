@@ -1209,7 +1209,7 @@ class Dinosaur(
         diveTimer = 18f + Random.nextFloat() * 20f
         swimDepthTarget = top * 2.2f
       } else if (diveTimer < 12f) swimDepthTarget = top * 0.75f
-      if (surfaceT > 0f) swimDepthTarget = top * 0.15f
+      if (surfaceT > 0f) swimDepthTarget = top * 0.4f
       if (state == State.LEAVE) swimDepthTarget = top * 4f
       if (state != State.LEAVE && surfaceT <= 0f && Random.nextFloat() < dt / 40f) {
         surfaceT = max(2.2f, roarClip * 1.5f)

@@ -238,7 +238,7 @@ const ground = new Geo();
 const water = new Geo();
 { const segs = 96; const c = water.v([LAKE[0], 0.04, LAKE[2]], [0, 1, 0], [LAKE[0] / 9, LAKE[2] / 9]); const ring = [];
   for (let s = 0; s < segs; s++) { const a = s / segs * Math.PI * 2; const rr = lakeEdge(a) + 0.8; { const X = LAKE[0] + Math.sin(a) * rr, Z = LAKE[2] + Math.cos(a) * rr; ring.push(water.v([X, 0.04, Z], [0, 1, 0], [X / 9, Z / 9])); } }
-  for (let s = 0; s < segs; s++) water.tri(c, ring[(s + 1) % segs], ring[s]);
+  for (let s = 0; s < segs; s++) water.tri(c, ring[s], ring[(s + 1) % segs]);
   // 河：每 1 米一段
   const pts = []; for (let i = 0; i < RIVER.length - 1; i++) { const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]; const n = Math.ceil(Math.hypot(bx - ax, bz - az)); for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
   pts.push(RIVER[RIVER.length - 1]); let prev = null;
@@ -246,7 +246,7 @@ const water = new Geo();
     const hw = RIVER_HW * (1 + 0.15 * Math.sin(pts[i][0] * 0.11 + pts[i][1] * 0.07)) + 1.0;
     const LX = pts[i][0] + nx * hw, LZ = pts[i][1] + nz * hw, RX = pts[i][0] - nx * hw, RZ = pts[i][1] - nz * hw;
     const l = water.v([LX, 0.04, LZ], [0, 1, 0], [LX / 9, LZ / 9]), r = water.v([RX, 0.04, RZ], [0, 1, 0], [RX / 9, RZ / 9]);
-    if (prev) { water.tri(prev[0], prev[1], r); water.tri(prev[0], r, l); } prev = [l, r]; }
+    if (prev) { water.tri(prev[0], r, prev[1]); water.tri(prev[0], l, r); } prev = [l, r]; }
 }
 // 岸边：一圈湿泥 + 碎石的带子（贴着地面，向陆地一侧渐隐），让水和草地之间有自然过渡
 const shore = new Geo(); const bad = new Set();
@@ -328,3 +328,4 @@ for (const [name, g0, mat] of [['ground', ground, mGround], ['plants', plants, m
   });
 }
 await new NodeIO().write(OUT, doc); console.log(OUT, 'tris', tris, 'plant verts', plants.p.length / 3);
+// 生成后再跑一次：node faceup.mjs <OUT>（把湿泥岸朝下的三角形翻成朝上；Quest 不管 doubleSided）

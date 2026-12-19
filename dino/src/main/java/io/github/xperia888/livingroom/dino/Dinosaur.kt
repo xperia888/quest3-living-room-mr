@@ -582,6 +582,15 @@ class Dinosaur(
           entity.setComponent(Transform(Pose(pos, rotation())))
           return
         }
+        if (blockedByOther()) {
+          // 前面贴着别的恐龙：停下，不硬挤过去
+          path.clear()
+          state = State.IDLE
+          idleTimer = 2f + Random.nextFloat() * 2f
+          play(species.animIdle)
+          entity.setComponent(Transform(Pose(pos, rotation())))
+          return
+        }
         if (walkPath(dt, species.walkSpeed * ratio.coerceAtLeast(0.35f))) {
           state = State.IDLE
           idleTimer = 6f + Random.nextFloat() * 6f
@@ -617,8 +626,8 @@ class Dinosaur(
   /** 身体（俯视）近似成一根从尾巴到鼻子的线段 */
   private fun axisPoint(t: Float): Vector3 {
     val f = forward()
-    val a = pos - f * (back * 0.75f)
-    val b = pos + f * (front * 0.9f)
+    val a = pos - f * (back * 0.9f)
+    val b = pos + f * (front * 0.95f)
     return a + (b - a) * t
   }
 
@@ -626,10 +635,10 @@ class Dinosaur(
   private fun gapTo(o: Dinosaur): Pair<Float, Vector3> {
     var best = Float.MAX_VALUE
     var dir = Vector3(1f, 0f, 0f)
-    for (i in 0..4) {
-      val p = axisPoint(i / 4f)
-      for (j in 0..4) {
-        val q = o.axisPoint(j / 4f)
+    for (i in 0..6) {
+      val p = axisPoint(i / 6f)
+      for (j in 0..6) {
+        val q = o.axisPoint(j / 6f)
         val dx = p.x - q.x
         val dz = p.z - q.z
         val d = sqrt(dx * dx + dz * dz)
@@ -639,27 +648,32 @@ class Dinosaur(
         }
       }
     }
-    return Pair(best - halfWidth * 0.8f - o.halfWidth * 0.8f, dir)
+    return Pair(best - halfWidth - o.halfWidth, dir)
   }
 
   /** 快碰到时提前的反应距离（米） */
-  private fun lookAhead(o: Dinosaur): Float = 0.8f + 0.2f * max(length, o.length).coerceAtMost(12f)
+  private fun lookAhead(o: Dinosaur): Float = 1.5f + 0.3f * max(length, o.length).coerceAtMost(12f)
 
-  /** 已经挨在一起了：两边各往外让一点，保证身体不穿插 */
+  /** 身体之间至少留这么宽（米） */
+  private val keepGap = 0.35f
+
+  /** 已经挨在一起了：两边各往外让，保证身体绝不穿插 */
   private fun separate(dt: Float) {
     if (state == State.GONE) return
     var push = Vector3(0f)
+    var hard = 0f
     for (o in groundOthers()) {
       val (gap, dir) = gapTo(o)
-      val want = 0.15f
-      if (gap < want) push = push + dir * min(want - gap, 0.5f)
+      if (gap < keepGap) push = push + dir * (keepGap - gap)
+      if (gap < 0f) hard = max(hard, -gap)
     }
     val l = push.length()
     if (l < 1e-4f) return
-    // 每秒最多挪 0.8 米（大恐龙按比例），各让一半
-    val step = min(l * 0.5f, 0.8f * ratio.coerceIn(0.3f, 1f) * dt * (1f + l * 2f))
+    // 已经重叠：这一帧就各退一半，马上分开；只是太近：每秒慢慢让开
+    val soft = 1.2f * ratio.coerceIn(0.4f, 1f) * dt
+    val step = if (hard > 0f) max(hard * 0.5f + 0.02f, min(l * 0.5f, soft)) else min(l * 0.5f, soft)
     val np = pos + push * (step / l)
-    if (area != null || room.isFree(np.x, np.z, halfWidth * 0.5f, checkRoom = false)) pos = Vector3(np.x, pos.y, np.z)
+    pos = Vector3(np.x, pos.y, np.z)
   }
 
   /** 走路时提前绕开前面的恐龙：返回一个侧向的偏移（加到行走方向上）和是否该放慢 */
@@ -681,7 +695,7 @@ class Dinosaur(
       val right = Vector3(f.z, 0f, -f.x)
       val sgn = if (right.dot(to) > 0f) -1f else 1f
       side = side + right * (sgn * w * 1.6f)
-      if (gap < 0.3f && ahead > 0.5f) slow = min(slow, 0.25f)
+      if (gap < 0.6f && ahead > 0.4f) slow = min(slow, 0.15f)
     }
     return Pair(side, slow)
   }
@@ -743,7 +757,7 @@ class Dinosaur(
         species.roars.randomOrNull()?.let { sounds.play(it, headPos(), 1f, "mouth-" + species.id + "-" + entity.id) }
       }
       // 吼的时候往前扑一下（不碰到对方）
-      if (gap > 0.3f && fightT % 1.4f < 0.6f) pos = pos + forward() * (1.4f * sp * dt)
+      if (gap > 0.7f && fightT % 1.4f < 0.6f) pos = pos + forward() * (1.4f * sp * dt)
     } else {
       play(species.animIdle)
       // 对方吼的时候往后退半步
@@ -996,7 +1010,7 @@ class Dinosaur(
       val d = Vector3(o.pos.x - pos.x, 0f, o.pos.z - pos.z)
       val dist = d.length()
       if (dist < 1e-3f) continue
-      if (gapTo(o).first < 0.2f && f.dot(d * (1f / dist)) > 0.6f) return true
+      if (gapTo(o).first < 0.5f && f.dot(d * (1f / dist)) > 0.5f) return true
     }
     return false
   }

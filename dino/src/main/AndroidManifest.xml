@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- 恐龙博物馆：单独的应用（包名 io.github.xperia888.livingroom.dino），
+     在 Quest 应用库里显示为"客厅恐龙博物馆"，和"客厅太阳系"是两个图标。 -->
+<manifest
+  xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:horizonos="http://schemas.horizonos/sdk"
+  android:installLocation="auto"
+>
+  <horizonos:uses-horizonos-sdk
+    horizonos:minSdkVersion="69"
+    horizonos:targetSdkVersion="69"
+  />
+
+  <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" />
+  <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+  <!-- 只用手势，不需要手柄 -->
+  <uses-feature android:name="oculus.software.handtracking" android:required="true" />
+  <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+  <!-- 透视：看到真实的客厅 -->
+  <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+  <!-- 无边界：全程透视、看得见真实房间，可以在客厅里绕着恐龙走，不会一出"原地边界"小圈就弹提示、画面消失 -->
+  <uses-feature android:name="com.oculus.feature.BOUNDARYLESS_APP" android:required="true" />
+  <!-- 场景识别：读取地板、墙和家具的位置，让恐龙从沙发后面、墙里走出来 -->
+  <uses-permission android:name="com.oculus.permission.USE_SCENE" />
+  <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" />
+  <uses-feature android:name="com.oculus.feature.RENDER_MODEL" android:required="false" />
+  <uses-permission android:name="com.oculus.permission.RENDER_MODEL" />
+
+  <application
+    android:allowBackup="false"
+    android:label="@string/app_name"
+  >
+    <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s" />
+    <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />
+    <meta-data android:name="com.oculus.handtracking.frequency" android:value="HIGH" />
+    <uses-native-library android:name="libossdk.oculus.so" android:required="true" />
+
+    <activity
+      android:name=".DinoActivity"
+      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+      android:launchMode="singleTask"
+      android:screenOrientation="landscape"
+      android:excludeFromRecents="false"
+      android:configChanges="screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode"
+      android:exported="true"
+    >
+      <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="com.oculus.intent.category.VR" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
